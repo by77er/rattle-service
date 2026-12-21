@@ -1,5 +1,6 @@
 -- How a fact about a future follows it from one name to another.
-from Rattle.rattle_service.specs.Futures use AfterStep, turned
+from Rattle.rattle_service.specs.Futures use AfterStep, Through, passed, turned
+from Rattle.rattle_service.specs.Outcomes use PassedOn
 from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Result, Some
 from std.Path use refl, subst, sym, ◌≡◌
 
@@ -24,6 +25,17 @@ pub was_pending : {Response Error Outer : Type 0} (inner : Error → Outer) (bef
     → turned inner before ≡ Pending → before ≡ Pending
 was_pending _ Pending _ = refl
 was_pending _ (Ready _) is = grind only (is)
+
+-- What came through a layer's future is what the future inside gave, with its error passed on.
+pub through_ends {𝓁} : {F Response Error Outer : Type 0} (reaches : F → F → Poll (Result Response Error) → Type 𝓁)
+    (inner : Error → Outer) (answers : Result Response Error → Type 0) {future : F} (last : F)
+    {output : Result Response Outer}
+    → ((last : F) (middle : Result Response Error) → reaches future last (Ready middle) → answers middle)
+    → Through reaches inner future last (Ready output)
+    → PassedOn inner answers output
+through_ends reaches inner answers {future} last {output} says (before, reached, is) =
+  let (middle, ready) = was_ready inner before {output = output} (sym is) in
+  (middle, says last middle (subst (reaches future last) ready reached), grind only (is, ready))
 
 -- What a service that ends with one step says of its result.
 mod _ {𝓁} {F M Middle Output : Type 0} (reaches : F → F → Poll Middle → Type 𝓁) (gives : M → Middle → Output → Type 0)

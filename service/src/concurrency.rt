@@ -1,0 +1,63 @@
+//! Limits how many calls are inside at once.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use PassedOn };
+ghost { from Rattle.rattle_service.types use Inner, Own };
+
+use crate::error::LayerError;
+use crate::gate::Gate;
+use crate::holding::Holding;
+use crate::layer::Layer;
+use crate::service::Service;
+use crate::slots::Slots;
+use std::future::Future;
+use std::sync::Arc;
+
+/// Every slot was taken.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Busy;
+
+/// Services that share their `slots` share the limit.
+#[derive(Drop)]
+pub struct ConcurrencyLayer {
+    pub slots: Arc<Slots>,
+}
+
+impl<S> Layer<S> for ConcurrencyLayer {
+    type Service = Concurrency<S>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; slots = self.slots } };
+
+    fn layer(self, inner: S) -> Concurrency<S> {
+        let ConcurrencyLayer { slots } = self;
+        Concurrency { inner, slots }
+    }
+}
+
+/// Each call holds a slot from before the inner service is called until its future is dropped, whether that finished
+/// or was canceled. A call that finds no free slot gets `Busy` at once.
+#[derive(Drop)]
+pub struct Concurrency<S> {
+    pub inner: S,
+    pub slots: Arc<Slots>,
+}
+
+impl<Request: Drop, S: Service<Request>> Service<Request> for Concurrency<S> {
+    type Response = S::Response;
+    type Error = LayerError<Busy, S::Error>;
+
+    ghost accepts = { λ self request. S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            PassedOn Inner (S-Service.answers self.inner request) result ⊎ (result ≡ Err (Own (record {})))
+    };
+
+    fn call(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = Result<S::Response, LayerError<Busy, S::Error>>> + Drop + Send {
+        match self.slots.try_take() {
+            Some(slot) => Gate::Open(Holding::new(self.inner.call(request), slot)),
+            None => Gate::Shut(Some(Busy)),
+        }
+    }
+}

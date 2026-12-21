@@ -2,8 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Gates ⦃this_target : ThisTarget⦄ where
 from Rattle.rattle_service.crate.needs use
     gate-impl-Future-for-Gate-F-Refusal-poll-returns-goal, holding-impl-Future-for-Holding-F-K-poll-returns-goal
-from Rattle.rattle_service.crate.proofs.Moves use arrive, back, was_ready
+from Rattle.rattle_service.crate.proofs.Moves use arrive, back, through_ends, was_ready
 from Rattle.rattle_service.specs.Futures use Gated, passed, turned
+from Rattle.rattle_service.specs.Outcomes use PassedOn
 from Rattle.rattle_service.types use
     Inner, Open, Own, Shut, error-LayerError as LayerError, gate-Gate as Gate, holding-Holding as Holding
 from RattleGenerated.Prelude use Err, Option, Pending, Poll, Ready, Result, Some, inl, inr, ◌≡◌, ◌⊎◌
@@ -25,12 +26,12 @@ holding-impl-Future-for-Holding-F-K-poll-returns generics known =
     waits = λ _ _. refl;
   }
 
-abbrev view : {F Refusal : Type 0} → Gate F Refusal → F ⊎ Option Refusal
+abbrev pub view : {F Refusal : Type 0} → Gate F Refusal → F ⊎ Option Refusal
 view (Open future) = inl future
 view (Shut refusal) = inr refusal
 
 mod _ {𝓁} {F Response Error Refusal : Type 0} (reaches : F → F → Poll (Result Response Error) → Type 𝓁) where
-  abbrev Reaches : (start now : F ⊎ Option Refusal) → Poll (Result Response (LayerError Refusal Error)) → Type 𝓁
+  abbrev pub Reaches : (start now : F ⊎ Option Refusal) → Poll (Result Response (LayerError Refusal Error)) → Type 𝓁
   Reaches = Gated reaches Inner Own
 
   opened : {old new : F} {result : Poll (Result Response Error)} (start : F ⊎ Option Refusal)
@@ -47,6 +48,34 @@ mod _ {𝓁} {F Response Error Refusal : Type 0} (reaches : F → F → Poll (Re
       → Reaches start (inr after) (Ready (Err (Own own)))
   closed (inl _) _ never = record { lower = never.lower }
   closed {refusal} {after} {own} (inr _) has waits = record { lower = (own, grind only (has, waits.lower), refl) }
+
+  -- What a service that ends with a gate says of its result, if the request was let in.
+  pub opens : (gate : Gate F Refusal) {future : F} → gate ≡ Open future → reaches future future Pending
+      → Reaches (view gate) (view gate) Pending
+  opens gate is fresh = back (λ it. Reaches (view it) (view it) Pending) is (Pending, fresh, refl)
+
+  pub open_ends : (answers : Result Response Error → Type 0) (gate last : Gate F Refusal) {future : F}
+      {output : Result Response (LayerError Refusal Error)}
+      → gate ≡ Open future
+      → ((last : F) (middle : Result Response Error) → reaches future last (Ready middle) → answers middle)
+      → Reaches (view gate) (view last) (Ready output)
+      → PassedOn Inner answers output
+  open_ends answers gate (Open last) {future} {output} is says reached =
+    through_ends reaches Inner answers last says
+      (subst (λ it. Reaches (view it) (inl last) (Ready output)) is reached)
+  open_ends answers gate (Shut last) {future} {output} is _ reached =
+    elim (subst (λ it. Reaches (view it) (inr last) (Ready output)) is reached).lower [ ]
+
+  -- And if it wasn't.
+  pub shuts : (gate : Gate F Refusal) {own : Refusal} → gate ≡ Shut (Some own)
+      → Reaches (view gate) (view gate) Pending
+  shuts gate is = back (λ it. Reaches (view it) (view it) Pending) is (record { lower = refl })
+
+  pub shut_ends : (gate last : Gate F Refusal) {own : Refusal} {output : Result Response (LayerError Refusal Error)}
+      → gate ≡ Shut (Some own) → Reaches (view gate) (view last) (Ready output) → output ≡ Err (Own own)
+  shut_ends gate last {own} {output} is reached =
+    let (it, same, gave) = (subst (λ it. Reaches (view it) (view last) (Ready output)) is reached).lower in
+    grind only (same, gave)
 
 pub gate-impl-Future-for-Gate-F-Refusal-poll-returns {𝓁} : gate-impl-Future-for-Gate-F-Refusal-poll-returns-goal {𝓁}
 gate-impl-Future-for-Gate-F-Refusal-poll-returns generics known =

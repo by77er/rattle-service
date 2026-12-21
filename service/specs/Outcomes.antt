@@ -1,5 +1,6 @@
 -- What a layer does to a result, whatever its response type is.
-from RattleGenerated.Prelude use Err, Ok, Option, Result, Some, ◌≡◌
+from Rattle.rattle_service.specs.Futures use passed
+from RattleGenerated.Prelude use Err, Ok, Option, Result, Some, ◌⊎◌, ◌≡◌
 
 -- The response has the header, and is otherwise the same as before. An error stays as it was.
 abbrev pub WithHeader : {Response Error Name Value : Type 0} (header : Response → Name → Option Value)
@@ -9,3 +10,15 @@ WithHeader header name value (Ok before) (Ok after) =
     × ((other : _) → (other ≡ name → ⊥) → header after other ≡ header before other)
 WithHeader _ _ _ (Err before) (Err after) = after ≡ before
 WithHeader _ _ _ _ _ = ⊥
+
+-- The service inside gave a result, and the layer passed it on.
+abbrev pub PassedOn : {Response Error Outer : Type 0} (inner : Error → Outer)
+    (inside : Result Response Error → Type 0) (after : Result Response Outer) → Type 0
+PassedOn {Response} {Error} inner inside after =
+    (before : Result Response Error) × inside before × (after ≡ passed inner before)
+
+-- What is allowed goes on. What isn't gets the refusal, and then nothing is said of the service inside.
+abbrev pub Guarded : {Response Error Outer : Type 0} (inner : Error → Outer) (allowed : Type 0)
+    (inside : Result Response Error → Type 0) (refusal : Outer) (after : Result Response Outer) → Type 0
+Guarded inner allowed inside refusal after =
+    allowed × PassedOn inner inside after ⊎ (allowed → ⊥) × (after ≡ Err refusal)

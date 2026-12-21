@@ -1,0 +1,59 @@
+//! Gives up on a call that takes too long.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use PassedOn };
+ghost { from Rattle.rattle_service.types use Inner, Own };
+
+use crate::error::LayerError;
+use crate::layer::Layer;
+use crate::parts::Clock;
+use crate::race::Race;
+use crate::service::Service;
+use std::future::Future;
+use std::time::Duration;
+
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimedOut;
+
+#[derive(Drop)]
+pub struct TimeoutLayer<C> {
+    pub clock: C,
+    pub limit: Duration,
+}
+
+impl<S, C> Layer<S> for TimeoutLayer<C> {
+    type Service = Timeout<S, C>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; clock = self.clock; limit = self.limit } };
+
+    fn layer(self, inner: S) -> Timeout<S, C> {
+        let TimeoutLayer { clock, limit } = self;
+        Timeout { inner, clock, limit }
+    }
+}
+
+/// Gives the inner service's result, or `TimedOut` once the clock has slept for `limit`. The call is then dropped.
+#[derive(Drop)]
+pub struct Timeout<S, C> {
+    pub inner: S,
+    pub clock: C,
+    pub limit: Duration,
+}
+
+impl<Request, S: Service<Request>, C: Clock> Service<Request> for Timeout<S, C> {
+    type Response = S::Response;
+    type Error = LayerError<TimedOut, S::Error>;
+
+    ghost accepts = { λ self request. S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            PassedOn Inner (S-Service.answers self.inner request) result
+            ⊎ C-Clock.slept self.clock self.limit × (result ≡ Err (Own (record {})))
+    };
+
+    fn call(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = Result<S::Response, LayerError<TimedOut, S::Error>>> + Drop + Send {
+        Race::new(self.inner.call(request), self.clock.sleep(self.limit), TimedOut)
+    }
+}

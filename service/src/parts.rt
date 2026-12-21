@@ -1,5 +1,10 @@
 //! What a layer asks of a request, a response, or the world.
 
+ghost { from Rattle.core.types use time-Duration as Duration };
+
+use std::future::Future;
+use std::time::Duration;
+
 /// Named values, such as a message's headers.
 pub trait Headers {
     type Name;
@@ -16,4 +21,60 @@ pub trait Headers {
         ensures others {
             (other : Self-Name) → (other ≡ name.now → ⊥) → header self.new other ≡ header self.old other
         };
+}
+
+/// Decides whether a request may go on.
+pub trait Check<Request> {
+    ghost allows: { Self → Request → Type 0 };
+
+    fn check(&self, request: &Request) -> bool
+        ensures yes { result ≡ true → allows self.now request.now }
+        ensures no { result ≡ false → allows self.now request.now → ⊥ };
+}
+
+/// Where time comes from.
+pub trait Clock {
+    /// What the end of a sleep shows, such as that the time has passed.
+    ghost slept: { Self → Duration → Type 0 };
+
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Drop + Send
+        ensures starts { Self-sleep-result-Future.reaches result result Poll.Pending }
+        ensures sleeps {
+            (last : _) → (output : _) → Self-sleep-result-Future.reaches result last (Poll.Ready output)
+            → slept self.now duration
+        };
+}
+
+/// Gives each request a name of its own, by a count or at random.
+pub trait Ids {
+    type Id;
+
+    ghost gave: { Self → Self-Id → Type 0 };
+
+    fn next_id(&self) -> Self::Id
+        ensures { gave self.now result };
+}
+
+/// Hears when a call begins and how it ends. A span that is dropped before `end` belongs to a call that was canceled.
+pub trait Log<Request, Response, Error> {
+    type Span: Drop + Send;
+
+    ghost began: { Self → Request → Self-Span → Type 0 };
+    ghost ended: { Self → Self-Span → Result Response Error → Type 0 };
+
+    fn begin(&self, request: &Request) -> Self::Span
+        ensures { began self.now request.now result };
+
+    fn end(&self, span: Self::Span, outcome: &Result<Response, Error>)
+        ensures { ended self.now span outcome.now };
+}
+
+/// Makes a response of an error.
+pub trait Recover<Error> {
+    type Response;
+
+    ghost gives: { Self → Error → Self-Response → Type 0 };
+
+    fn recover(&self, error: Error) -> Self::Response
+        ensures { gives self.now error result };
 }

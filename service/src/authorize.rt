@@ -1,0 +1,61 @@
+//! Lets a request in only if a check allows it.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use Guarded };
+ghost { from Rattle.rattle_service.types use Inner, Own };
+
+use crate::error::LayerError;
+use crate::gate::Gate;
+use crate::layer::Layer;
+use crate::parts::Check;
+use crate::service::Service;
+use std::future::Future;
+
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unauthorized;
+
+#[derive(Drop)]
+pub struct AuthorizeLayer<C> {
+    pub check: C,
+}
+
+impl<S, C> Layer<S> for AuthorizeLayer<C> {
+    type Service = Authorize<S, C>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; check = self.check } };
+
+    fn layer(self, inner: S) -> Authorize<S, C> {
+        let AuthorizeLayer { check } = self;
+        Authorize { inner, check }
+    }
+}
+
+/// A request that the check doesn't allow never reaches the inner service. To call that, one has to prove `accepts`,
+/// and this only asks its own caller for it where the check allows the request.
+#[derive(Drop)]
+pub struct Authorize<S, C> {
+    pub inner: S,
+    pub check: C,
+}
+
+impl<Request: Drop, S: Service<Request>, C: Check<Request>> Service<Request> for Authorize<S, C> {
+    type Response = S::Response;
+    type Error = LayerError<Unauthorized, S::Error>;
+
+    ghost accepts = { λ self request. C-Check.allows self.check request → S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            Guarded Inner (C-Check.allows self.check request) (S-Service.answers self.inner request)
+                (Own (record {})) result
+    };
+
+    fn call(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = Result<S::Response, LayerError<Unauthorized, S::Error>>> + Drop + Send {
+        if self.check.check(&request) {
+            Gate::Open(self.inner.call(request))
+        } else {
+            Gate::Shut(Some(Unauthorized))
+        }
+    }
+}

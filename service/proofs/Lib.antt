@@ -1,10 +1,12 @@
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub from Rattle.rattle_service.crate.proofs.Gates use *
+pub from Rattle.rattle_service.crate.proofs.Guards use *
 pub from Rattle.rattle_service.crate.proofs.Headers use *
 pub from Rattle.rattle_service.crate.proofs.Ledger use *
 pub from Rattle.rattle_service.crate.proofs.Races use *
 pub from Rattle.rattle_service.crate.proofs.Then use *
 pub mod Gates
+pub mod Guards
 pub mod Headers
 pub mod Ledger
 pub mod Moves

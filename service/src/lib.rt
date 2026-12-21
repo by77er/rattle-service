@@ -1,6 +1,8 @@
 //! Services and layers.
 #![targets("x86_64-linux")]
 
+mod authorize;
+mod concurrency;
 mod error;
 mod gate;
 mod holding;
@@ -12,10 +14,14 @@ mod shares;
 mod slots;
 mod set_header;
 mod then;
+mod timeout;
 
+pub use authorize::{Authorize, AuthorizeLayer, Unauthorized};
+pub use concurrency::{Busy, Concurrency, ConcurrencyLayer};
 pub use error::LayerError;
 pub use layer::{Identity, Layer, Stack};
-pub use parts::Headers;
+pub use parts::{Check, Clock, Headers, Ids, Log, Recover};
 pub use service::Service;
 pub use set_header::{SetHeader, SetHeaderLayer};
 pub use slots::{Slot, Slots};
+pub use timeout::{TimedOut, Timeout, TimeoutLayer};

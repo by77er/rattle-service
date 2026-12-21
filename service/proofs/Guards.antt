@@ -1,0 +1,76 @@
+-- The services that may refuse a request.
+from RattleGenerated.Prelude use ThisTarget
+mod Guards ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_service.crate.needs use
+    authorize-impl-Service-Request-for-Authorize-S-C-call-returns-goal,
+    concurrency-impl-Service-Request-for-Concurrency-S-call-returns-goal,
+    timeout-impl-Service-Request-for-Timeout-S-C-call-returns-goal
+from Rattle.rattle_service.crate.proofs.Gates use open_ends, opens, shut_ends, shuts
+from Rattle.rattle_service.crate.proofs.Moves use back, through_ends
+from Rattle.rattle_service.specs.Futures use Through
+from Rattle.rattle_service.types use Inner, holding-Holding as Holding, slots-Slot as Slot
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden
+from RattleGenerated.Prelude use Pending, Poll, Ready, Result, inl, inr, ◌≡◌
+from std.Path use refl, subst
+
+pub authorize-impl-Service-Request-for-Authorize-S-C-call-returns {𝓁} :
+    authorize-impl-Service-Request-for-Authorize-S-C-call-returns-goal {𝓁}
+authorize-impl-Service-Request-for-Authorize-S-C-call-returns generics known =
+  let reaches = generics.S-call-result-Future.reaches in
+  let gate = known.if-check.value in
+  elim known.if-check.branch [
+      inl way ↦ record {
+        starts = opens reaches gate way.value-is way.call.ensures.starts;
+        answers = λ last output reached. inl (known.check.ensures.yes way.if-check.is,
+          open_ends reaches (generics.S-Service.answers known.args.self.now.inner known.args.request)
+            gate last way.value-is way.call.ensures.answers reached);
+      }
+    | inr way ↦ record {
+        starts = shuts reaches gate way.value-is;
+        answers = λ last output reached. inr (known.check.ensures.no way.if-check.is,
+          shut_ends reaches gate last way.value-is reached);
+      } ]
+
+pub concurrency-impl-Service-Request-for-Concurrency-S-call-returns {𝓁} :
+    ⦃mutex : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → concurrency-impl-Service-Request-for-Concurrency-S-call-returns-goal {𝓁}
+concurrency-impl-Service-Request-for-Concurrency-S-call-returns generics known =
+  let Held : Type 0 = Holding generics.S-call-result.Value Slot in
+  let Outcome = Result generics.S-Response.Value generics.S-Error.Value in
+  let inside = generics.S-call-result-Future.reaches in
+  let reaches = λ (start now : Held) (result : Poll Outcome).
+      inside start.future now.future result × (now.kept ≡ start.kept) in
+  let gate = known.match-try_take.value-2 in
+  elim known.match-try_take.branch [
+      inl way ↦ record {
+        starts = opens reaches gate way.value-2-is
+          (back (λ it. inside it it Pending) way.new.ensures.value.0 way.call.ensures.starts, refl);
+        answers = λ last output reached. inl
+          (open_ends reaches (generics.S-Service.answers known.args.self.now.inner known.args.request)
+            gate last way.value-2-is
+            (λ last middle it. way.call.ensures.answers last.future middle
+              (subst (λ start. inside start last.future (Ready middle)) way.new.ensures.value.0 it.0))
+            reached);
+      }
+    | inr way ↦ record {
+        starts = shuts reaches gate way.value-2-is;
+        answers = λ last output reached. inr (shut_ends reaches gate last way.value-2-is reached);
+      } ]
+
+pub timeout-impl-Service-Request-for-Timeout-S-C-call-returns {𝓁} :
+    timeout-impl-Service-Request-for-Timeout-S-C-call-returns-goal {𝓁}
+timeout-impl-Service-Request-for-Timeout-S-C-call-returns generics known =
+  let reaches = generics.S-call-result-Future.reaches in
+  let clocks = generics.C-sleep-result-Future.reaches in
+  let (future, clock, late) = known.new.ensures.value in
+  record {
+    starts = (back (λ it. reaches it it Pending) future known.call.ensures.starts,
+      back (λ it. clocks it it Pending) clock known.sleep.ensures.starts, refl);
+    answers = λ last output reached. elim reached [
+        inl first ↦ inl (through_ends reaches Inner
+          (generics.S-Service.answers known.args.self.now.inner known.args.request) last.future
+          known.call.ensures.answers
+          (subst (λ it. Through reaches Inner it last.future (Ready output)) future first))
+      | inr (_, ticked, _, is) ↦ inr
+          (known.sleep.ensures.sleeps last.clock _ (subst (λ it. clocks it last.clock _) clock ticked), is) ];
+  }
