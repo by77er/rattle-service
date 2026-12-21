@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.toy.crate.given use world-block_on-given, world-impl-Future-for-Summing-B-poll-given
+from RattleGenerated.Prelude use Poll
+
+abbrev pub world-block_on {𝓁} : (generics : _) → world-block_on-given {𝓁, _} generics
+world-block_on generics = record {
+  loop-future = λ now. generics.F-Future.reaches now.args.future now.future Poll.Pending;
+}
+
+-- What was counted came off what was left.
+abbrev pub world-impl-Future-for-Summing-B-poll {𝓁} : (generics : _)
+    → world-impl-Future-for-Summing-B-poll-given {𝓁, 0} generics
+world-impl-Future-for-Summing-B-poll generics = record {
+  loop-self = λ now. now.self.old.total + now.self.old.body.left ≤ now.args.self.old.total + now.args.self.old.body.left;
+}

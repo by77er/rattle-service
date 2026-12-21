@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.toy.crate.needs use
+    world-block_on-needs, world-impl-Future-for-Summing-B-poll-returns-in-Err-goal,
+    world-impl-Future-for-Summing-B-poll-returns-in-None-goal
+from std.Path use refl, subst
+
+pub world-block_on {𝓁} : (generics : _) → world-block_on-needs {𝓁} generics
+world-block_on generics =
+  let reaches = generics.F-Future.reaches in
+  record {
+    loop-future-init = λ known. known.requires;
+    returns-in-Ready = λ known. (known.borrow-poll.new,
+      subst (reaches known.args.future known.borrow-poll.new) known.in-Ready.is
+        (known.poll.ensures.advances known.args.future known.loop-future.invariant));
+    loop-future-preserved = λ known.
+      subst (reaches known.args.future known.borrow-poll.new) known.in-Pending.is
+        (known.poll.ensures.advances known.args.future known.loop-future.invariant);
+  }
+
+pub world-impl-Future-for-Summing-B-poll-returns-in-Err {𝓁} :
+    world-impl-Future-for-Summing-B-poll-returns-in-Err-goal {𝓁}
+world-impl-Future-for-Summing-B-poll-returns-in-Err generics known = record {
+  advances = λ start before. grind (before, known);
+  can_finish = λ output is. (known.args.self.old, grind (known));
+  waits = λ _ _. refl;
+}
+
+pub world-impl-Future-for-Summing-B-poll-returns-in-None {𝓁} :
+    world-impl-Future-for-Summing-B-poll-returns-in-None-goal {𝓁}
+world-impl-Future-for-Summing-B-poll-returns-in-None generics known = record {
+  advances = λ start before. grind (before, known);
+  can_finish = λ output is. (known.args.self.old, grind (known));
+  waits = λ _ _. refl;
+}

@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Prim.Native.Nat use ℕ
+from Rattle.rattle_service.specs.Outcomes use IsMarked, Recovered, WithHeader
+from Rattle.rattle_service.types use Own, authorize-Unauthorized as Unauthorized, error-LayerError as LayerError
+from Rattle.stack.crate.needs use answer-needs
+from Rattle.toy.types use Server, Trace, message-Name as Name, message-Reply as Reply
+from RattleGenerated.Prelude use Err, Ok, Option, Result, Some, inl, inr, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {Message Label Value Never : Type 0} (header : Message → Label → Option Value)
+    (keeps : (old new : Message) → Type 0) (name : Label) where
+  -- What is behind a response that got a header is a response too.
+  before_header : {value : Value} (before : Result Message Never) (after : Message)
+      → WithHeader header keeps name value before (Ok after)
+      → (response : Message) × (before ≡ Ok response) × IsMarked header keeps name value response after
+  before_header (Ok response) _ is = (response, refl, is)
+  before_header (Err _) _ is = elim is [ ]
+
+abbrev header : Reply → Name → Option ℕ
+header reply Trace = reply.id
+header reply Server = reply.server
+
+abbrev keeps : (old new : Reply) → Type 0
+keeps old new = (new.status ≡ old.status) × (new.total ≡ old.total)
+
+mod _ {Error Never : Type 0} where
+  abbrev gives : LayerError Unauthorized Error → Reply → Type 0
+  gives error reply = error ≡ Own (record { }) → reply.status ≡ 401
+
+  -- The reply to a refusal, before its headers.
+  of_refusal : (error : Result Reply (LayerError Unauthorized Error)) (after : Result Reply Never) (reply : Reply)
+      → error ≡ Err (Own (record { })) → after ≡ Ok reply → Recovered gives error after → reply.status ≡ 401
+  of_refusal (Ok _) after reply is _ _ = grind only (is)
+  of_refusal (Err error) after reply is ok (response, given, same) =
+    let status = given (grind only (is)) in
+    grind only (status, ok, same)
+
+pub answer {𝓁} : (generics : _) → answer-needs {𝓁} generics
+answer generics = record {
+  call-requires = λ known id named is_named allowed fits limited joined.
+    known.requires.unnamed-1 limited
+      (ap (λ it. it.head.token) joined ∙ allowed)
+      (ap (λ it. it.body.left) joined)
+      (ap (λ it. it.body.is_over) joined);
+  returns = λ known.
+    let served = known.args.served.now in
+    let reply = known.in-Ok.field-0 in
+    let (outer, (id, named, inner, is_named, (result, guarded, recovered), traced), marked) =
+        known.call.ensures.answers known.await-call.future _
+          (known.await-call.polled known.call.result known.call.ensures.starts) in
+    let (first, is_first, by_server) = before_header header keeps served.name outer reply
+        (subst (λ it. WithHeader header keeps served.name served.value outer it) known.in-Ok.is marked) in
+    let (second, is_second, by_trace) = before_header header keeps served.inner.name inner first
+        (subst (λ it. WithHeader header keeps served.inner.name id inner it) is_first traced) in
+    let (is_server, is_trace) = known.requires.unnamed-2 in
+    let differ : Trace ≡ served.name → ⊥ = λ same. grind only (same, is_server) in
+    record { lower = record {
+      server = subst (λ it. header reply it ≡ Some served.value) is_server by_server.0;
+      trace = (id, by_server.1 Trace differ
+        ∙ subst (λ it. header first it ≡ Some id) is_trace by_trace.0);
+      refused = λ wrong. by_server.2.0 ∙ by_trace.2.0 ∙ elim guarded [
+          inl (allowed, _) ↦ elim (wrong (sym (elim is_named [
+                inl (_, same) ↦ ap (λ it. it.head.token) same
+              | inr (_, _, (_, _, (same, _))) ↦ same ]) ∙ allowed)) [ ]
+        | inr (_, refused) ↦ of_refusal result inner second refused is_second recovered ];
+    } };
+}

@@ -15,7 +15,7 @@ pub struct TooLarge;
 /// every later read. So a body over the limit never seems to have ended well.
 #[derive(Drop)]
 pub struct Limited<B> {
-    pin body: B,
+    body: B,
     left: u64,
     is_over: bool,
 }
@@ -31,7 +31,7 @@ impl<B> Limited<B> {
 impl<B: Body> Limited<B> {
     /// `got` is what the inner body gave. If that wasn't asked, it stands for anything.
     pub fn poll_read(
-        &pin mut self,
+        &mut self,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<B::Chunk, LayerError<TooLarge, B::Error>>>>
         ensures {
@@ -77,7 +77,7 @@ impl<B: Body> Body for Limited<B> {
     }
 
     fn poll_chunk(
-        &pin mut self,
+        &mut self,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<B::Chunk, LayerError<TooLarge, B::Error>>>> {
         self.poll_read(context)

@@ -1,0 +1,74 @@
+//! A stack of layers around a handler, and what is proved of all of it together.
+
+
+
+ghost { from Rattle.rattle_service.types use limited-Limited as Limited };
+ghost { from Rattle.toy.types use Server, Trace, message-Ask as Ask, message-Chunks as Chunks };
+
+use rattle_service::{
+    Authorize, AuthorizeLayer, BodyLimit, BodyLimitLayer, Concurrency, ConcurrencyLayer, Layer, Limited, Recovering,
+    RecoveringLayer, RequestId, RequestIdLayer, Service, SetHeader, SetHeaderLayer, Slots, Stack, Timeout, TimeoutLayer,
+};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Duration;
+use toy::{Ask, Chunks, Counter, Head, Name, Polls, Reply, Statuses, Sum, Token, block_on};
+
+type Guarded<H> = Authorize<BodyLimit<Concurrency<Timeout<H, Polls>>>, Token>;
+
+type Served<H> = SetHeader<RequestId<Recovering<Guarded<H>, Statuses>, Name, Counter>, Name, u64>;
+
+/// The handler comes first, and each line wraps what is above it.
+fn build<H>(handler: H, secret: u32, most_bytes: u64, slots: Arc<Slots>, limit: Duration, server: u64) -> Served<H>
+    ensures secret { result.inner.inner.inner.check.secret ≡ secret }
+    ensures limit { result.inner.inner.inner.inner.limit ≡ most_bytes }
+    ensures handler { result.inner.inner.inner.inner.inner.inner.inner ≡ handler }
+    ensures server { (result.name ≡ Server) × (result.value ≡ server) }
+    ensures trace { result.inner.name ≡ Trace }
+{
+    let guards = Stack {
+        inner: Stack { inner: TimeoutLayer { clock: Polls, limit }, outer: ConcurrencyLayer { slots } },
+        outer: Stack { inner: BodyLimitLayer { limit: most_bytes }, outer: AuthorizeLayer { check: Token { secret } } },
+    };
+    let guarded: Guarded<H> = guards.layer(handler);
+    let recovering = RecoveringLayer { by: Statuses }.layer(guarded);
+    let named = RequestIdLayer { name: Name::Trace, ids: Counter { next: AtomicU64::new(1) } }.layer(recovering);
+    SetHeaderLayer { name: Name::Server, value: server }.layer(named)
+}
+
+/// Every call ends with a reply that has both headers. The handler need only be ready for requests with the right token,
+/// whose body is limited: that is all that `requires` asks of it, and so all that can reach it.
+async fn answer<H>(served: &Served<H>, ask: Ask<Chunks>) -> Reply
+where
+    H: Service<Ask<Limited<Chunks>>, Response = Reply> + Sync,
+    requires {
+        (reached : Ask (Limited Chunks))
+        → reached.head.token ≡ served.now.inner.inner.inner.check.secret
+        → reached.body.left ≡ served.now.inner.inner.inner.inner.limit
+        → reached.body.is_over ≡ false
+        → H-Service.accepts served.now.inner.inner.inner.inner.inner.inner.inner reached
+    }
+    requires { (served.now.name ≡ Server) × (served.now.inner.name ≡ Trace) }
+    ensures server { result.server ≡ Some served.now.value }
+    ensures trace { (id : ℕ) × (result.id ≡ Some id) }
+    ensures refused { (ask.head.token ≡ served.now.inner.inner.inner.check.secret → ⊥) → result.status ≡ 401 }
+{
+    match served.call(ask).await {
+        Ok(reply) => reply,
+        Err(never) => match never {},
+    }
+}
+
+/// Whoever has the wrong token gets 401 from this stack, with both headers.
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    let slots = Arc::new(Slots::new(2));
+    let served = build(Sum { secret: 1, most: 10 }, 1, 10, slots, Duration::from_secs(5), 7);
+    let ask = Ask {
+        head: Head { token: 2, id: None, server: None },
+        body: Chunks { rest: Vec::new(), declared: None },
+    };
+    let reply = block_on(answer(&served, ask));
+    if reply.status == 401 && reply.server == Some(7) && reply.id.is_some() { 0 } else { 1 }
+}

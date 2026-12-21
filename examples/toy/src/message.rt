@@ -1,0 +1,127 @@
+//! A toy protocol. The library knows it only by the traits here.
+
+ghost { from Rattle.toy.types use Trace, Server };
+
+use rattle_service::{Body, HasBody, Headers, Limited};
+use std::task::{Context, Poll};
+
+#[derive(Drop, Clone, Copy, PartialEq, Eq)]
+pub enum Name {
+    Trace,
+    Server,
+}
+
+#[derive(Drop)]
+pub struct Head {
+    pub token: u32,
+    pub id: Option<u64>,
+    pub server: Option<u64>,
+}
+
+#[derive(Drop)]
+pub struct Ask<B> {
+    pub head: Head,
+    pub body: B,
+}
+
+#[derive(Drop)]
+pub struct Reply {
+    pub status: u16,
+    pub total: u64,
+    pub id: Option<u64>,
+    pub server: Option<u64>,
+}
+
+impl<B> Headers for Ask<B> {
+    type Name = Name;
+    type Value = u64;
+
+    ghost header = { λ self name. elim name [ Trace ↦ self.head.id | Server ↦ self.head.server ] };
+    ghost keeps = { λ old new. (new.head.token ≡ old.head.token) × (new.body ≡ old.body) };
+
+    fn header(&self, name: &Name) -> Option<u64> {
+        match name {
+            Name::Trace => self.head.id,
+            Name::Server => self.head.server,
+        }
+    }
+
+    fn set_header(&mut self, name: &Name, value: &u64) {
+        match name {
+            Name::Trace => self.head.id = Some(*value),
+            Name::Server => self.head.server = Some(*value),
+        }
+    }
+}
+
+impl Headers for Reply {
+    type Name = Name;
+    type Value = u64;
+
+    ghost header = { λ self name. elim name [ Trace ↦ self.id | Server ↦ self.server ] };
+    ghost keeps = { λ old new. (new.status ≡ old.status) × (new.total ≡ old.total) };
+
+    fn header(&self, name: &Name) -> Option<u64> {
+        match name {
+            Name::Trace => self.id,
+            Name::Server => self.server,
+        }
+    }
+
+    fn set_header(&mut self, name: &Name, value: &u64) {
+        match name {
+            Name::Trace => self.id = Some(*value),
+            Name::Server => self.server = Some(*value),
+        }
+    }
+}
+
+/// A body of chunks that are there from the start.
+#[derive(Drop)]
+pub struct Chunks {
+    pub rest: Vec<Vec<u8>>,
+    /// What it says its size is.
+    pub declared: Option<u64>,
+}
+
+impl Body for Chunks {
+    type Chunk = Vec<u8>;
+    type Error = ();
+
+    ghost size = { λ chunk. length chunk };
+    ghost declared = { λ self. self.declared };
+
+    fn chunk_size(chunk: &Vec<u8>) -> u64 {
+        chunk.len() as u64
+    }
+
+    fn declared_size(&self) -> Option<u64> {
+        self.declared
+    }
+
+    fn poll_chunk(&mut self, _context: &mut Context<'_>) -> Poll<Option<Result<Vec<u8>, ()>>> {
+        match self.rest.pop() {
+            Some(chunk) => Poll::Ready(Some(Ok(chunk))),
+            None => Poll::Ready(None),
+        }
+    }
+}
+
+impl HasBody for Ask<Chunks> {
+    type Head = Head;
+    type Body = Chunks;
+    type Limited = Ask<Limited<Chunks>>;
+
+    ghost head_of = { λ self. self.head };
+    ghost body_of = { λ self. self.body };
+    ghost joins = { λ head body joined. joined ≡ record { head = head; body = body } };
+
+    fn split(self) -> (Head, Chunks) {
+        let Ask { head, body } = self;
+        (head, body)
+    }
+
+    fn join(head: Head, body: Limited<Chunks>) -> Ask<Limited<Chunks>> {
+        Ask { head, body }
+    }
+}

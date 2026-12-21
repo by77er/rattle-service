@@ -1,0 +1,12 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.toy.types use message-Reply as Reply
+from RattleGenerated.Prelude use Err, Ok, Pending, Poll, Ready, Result
+
+-- A reply counts no more bytes than this.
+abbrev pub AtMost : {Error : Type 0} (most : ℕ) → Result Reply Error → Type 0
+AtMost most (Ok reply) = reply.total ≤ most
+AtMost _ (Err _) = Unit {0}
+
+abbrev pub Finished : {Output : Type 0} (Is : Output → Type 0) → Poll Output → Type 0
+Finished _ Pending = Unit {0}
+Finished Is (Ready output) = Is output

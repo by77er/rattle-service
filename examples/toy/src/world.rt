@@ -1,0 +1,158 @@
+//! A check, IDs, a clock, replies to errors, a handler, and a way to run them.
+
+ghost { from Rattle.rattle_service.types use Own };
+ghost { from Rattle.toy.specs.Sums use AtMost, Finished };
+
+use crate::message::{Ask, Reply};
+use rattle_service::{
+    Body, Busy, Check, Clock, Ids, LayerError, Limited, Recover, Service, TimedOut, TooLarge, Unauthorized,
+};
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+#[derive(Drop)]
+pub struct Token {
+    pub secret: u32,
+}
+
+impl<B> Check<Ask<B>> for Token {
+    ghost allows = { λ self ask. ask.head.token ≡ self.secret };
+
+    fn check(&self, ask: &Ask<B>) -> bool {
+        ask.head.token == self.secret
+    }
+}
+
+#[derive(Drop)]
+pub struct Counter {
+    pub next: AtomicU64,
+}
+
+impl Ids for Counter {
+    type Id = u64;
+
+    ghost gave = { λ _ _. ⊤ };
+
+    fn next_id(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+/// Counts polls in place of time.
+#[derive(Drop)]
+pub struct Polls;
+
+#[derive(Drop)]
+pub struct Sleep {
+    left: u64,
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(&pin mut self, _context: &mut Context<'_>) -> Poll<()> {
+        if self.left == 0 {
+            return Poll::Ready(());
+        }
+        self.left -= 1;
+        Poll::Pending
+    }
+
+    fn finish(pin self) {}
+}
+
+impl Clock for Polls {
+    ghost slept = { λ _ _. ⊤ };
+
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Drop + Send {
+        Sleep { left: duration.as_secs() }
+    }
+}
+
+pub type Failure<E> = LayerError<Unauthorized, LayerError<TooLarge, LayerError<Busy, LayerError<TimedOut, E>>>>;
+
+/// Makes a reply of each error, with a status for each layer that refuses.
+#[derive(Drop)]
+pub struct Statuses;
+
+impl<E: Drop> Recover<Failure<E>> for Statuses {
+    type Response = Reply;
+
+    ghost gives = { λ _ error reply. error ≡ Own (record {}) → reply.status ≡ 401 };
+
+    fn recover(&self, error: Failure<E>) -> Reply {
+        let status = match error {
+            LayerError::Own(Unauthorized) => 401,
+            LayerError::Inner(LayerError::Own(TooLarge)) => 413,
+            LayerError::Inner(LayerError::Inner(LayerError::Own(Busy))) => 503,
+            LayerError::Inner(LayerError::Inner(LayerError::Inner(LayerError::Own(TimedOut)))) => 504,
+            LayerError::Inner(LayerError::Inner(LayerError::Inner(LayerError::Inner(_)))) => 500,
+        };
+        Reply { status, total: 0, id: None, server: None }
+    }
+}
+
+/// Counts the bytes of the body.
+#[derive(Drop)]
+pub struct Sum {
+    pub secret: u32,
+    pub most: u64,
+}
+
+impl<B: Body + Drop + Send> Service<Ask<Limited<B>>> for Sum {
+    type Response = Reply;
+    type Error = ();
+
+    ghost accepts = { λ self ask. (ask.head.token ≡ self.secret) × (ask.body.left ≤ self.most) };
+    ghost answers = { λ self _ result. AtMost self.most result };
+
+    fn call(&self, ask: Ask<Limited<B>>) -> impl Future<Output = Result<Reply, ()>> + Drop + Send {
+        Summing { body: ask.body, total: 0 }
+    }
+}
+
+#[derive(Drop)]
+pub struct Summing<B> {
+    body: Limited<B>,
+    total: u64,
+}
+
+impl<B: Body + Drop> Future for Summing<B> {
+    type Output = Result<Reply, ()>;
+
+    ghost reaches = {
+        λ start now result.
+            Lift ((now.total + now.body.left ≤ start.total + start.body.left)
+                × Finished (AtMost (start.total + start.body.left)) result)
+    };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<Result<Reply, ()>> {
+        loop {
+            match self.body.poll_read(context) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Some(Ok(chunk))) => self.total = self.total.saturating_add(B::chunk_size(&chunk)),
+                Poll::Ready(Some(Err(_))) => return Poll::Ready(Err(())),
+                Poll::Ready(None) => {
+                    return Poll::Ready(Ok(Reply { status: 200, total: self.total, id: None, server: None }));
+                }
+            }
+        }
+    }
+
+    fn finish(pin self) {}
+}
+
+/// Polls until the future is ready.
+pub fn block_on<F: Future + Drop>(mut future: F) -> F::Output
+    requires { F-Future.reaches future future Poll.Pending }
+    ensures { (last : _) × F-Future.reaches future last (Poll.Ready result) }
+{
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = F::poll(&pin mut future, &mut context) {
+            return output;
+        }
+    }
+}

@@ -106,8 +106,8 @@ pub trait Body {
     fn declared_size(&self) -> Option<u64>
         ensures { result ≡ declared self.now };
 
-    /// The next chunk, or `None` at the end.
-    fn poll_chunk(&pin mut self, context: &mut Context<'_>) -> Poll<Option<Result<Self::Chunk, Self::Error>>>;
+    /// The next chunk, or `None` at the end. It isn't pinned, so a body that has to stay in one place goes in a `Box`.
+    fn poll_chunk(&mut self, context: &mut Context<'_>) -> Poll<Option<Result<Self::Chunk, Self::Error>>>;
 }
 
 /// A message whose body can be put in a `Limited`.
