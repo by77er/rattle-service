@@ -1,6 +1,6 @@
 -- How a fact about a future follows it from one name to another.
-from Rattle.rattle_service.specs.Futures use AfterStep
-from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Some
+from Rattle.rattle_service.specs.Futures use AfterStep, turned
+from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Result, Some
 from std.Path use refl, subst, sym, ◌≡◌
 
 pub back {𝓁 𝓂} : {A : Type 𝓂} {x y : A} (P : A → Type 𝓁) → x ≡ y → P y → P x
@@ -12,6 +12,18 @@ pub arrive {𝓁} : {F Output : Type 0} (reaches : F → F → Poll Output → T
     → now ≡ new → result ≡ last → reaches start new result → reaches start now last
 arrive reaches start {result} same is polled =
     back (λ it. reaches start it _) same (subst (λ it. reaches start _ it) is polled)
+
+-- An output that was passed on comes from one inside.
+pub was_ready : {Response Error Outer : Type 0} (inner : Error → Outer) (before : Poll (Result Response Error))
+    {output : Result Response Outer}
+    → turned inner before ≡ Ready output → (middle : Result Response Error) × (before ≡ Ready middle)
+was_ready _ Pending is = grind only (is)
+was_ready _ (Ready middle) _ = (middle, refl)
+
+pub was_pending : {Response Error Outer : Type 0} (inner : Error → Outer) (before : Poll (Result Response Error))
+    → turned inner before ≡ Pending → before ≡ Pending
+was_pending _ Pending _ = refl
+was_pending _ (Ready _) is = grind only (is)
 
 -- What a service that ends with one step says of its result.
 mod _ {𝓁} {F M Middle Output : Type 0} (reaches : F → F → Poll Middle → Type 𝓁) (gives : M → Middle → Output → Type 0)

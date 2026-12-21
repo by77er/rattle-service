@@ -1,0 +1,27 @@
+//! How a layer's own errors stand beside those of the service that it wraps.
+
+ghost { from Rattle.rattle_service.specs.Futures use turned };
+ghost { from Rattle.rattle_service.types use Inner };
+
+use std::task::Poll;
+
+/// An error of a layer, or one that it passed on.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerError<Own, Inner> {
+    Own(Own),
+    Inner(Inner),
+}
+
+/// The same result, with the error as one that a layer passed on.
+#[total]
+pub(crate) fn through<Response, Error, Own>(
+    before: Poll<Result<Response, Error>>,
+) -> Poll<Result<Response, LayerError<Own, Error>>>
+    ensures { result ≡ turned Inner before }
+{
+    match before {
+        Poll::Pending => Poll::Pending,
+        Poll::Ready(Ok(response)) => Poll::Ready(Ok(response)),
+        Poll::Ready(Err(error)) => Poll::Ready(Err(LayerError::Inner(error))),
+    }
+}

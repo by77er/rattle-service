@@ -1,5 +1,6 @@
 -- What polling the library's own futures shows, from what polling the futures inside them shows.
-from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Some, ◌≡◌
+from RattleGenerated.Prelude use
+    Err, Lift, Ok, Option, Pending, Poll, Ready, Result, Some, inl, inr, ◌⊎◌, ◌≡◌
 
 -- It waits for the inner future, and then takes one step with its output.
 abbrev pub AfterStep {𝓁} : {F M Middle Output : Type 0}
@@ -10,3 +11,40 @@ AfterStep reaches gives start now start_step now_step Pending =
 AfterStep {F} {M} {Middle} reaches gives start now start_step now_step (Ready output) =
     (step : M) × (middle : Middle)
     × reaches start now (Ready middle) × (start_step ≡ Some step) × gives step middle output
+
+-- The error of the service inside becomes an error of the layer.
+abbrev pub passed : {Response Error Outer : Type 0} (inner : Error → Outer)
+    → Result Response Error → Result Response Outer
+passed _ (Ok response) = Ok response
+passed inner (Err error) = Err (inner error)
+
+abbrev pub turned : {Response Error Outer : Type 0} (inner : Error → Outer)
+    → Poll (Result Response Error) → Poll (Result Response Outer)
+turned _ Pending = Pending
+turned inner (Ready before) = Ready (passed inner before)
+
+mod _ {𝓁} {F Response Error Outer : Type 0} (reaches : F → F → Poll (Result Response Error) → Type 𝓁)
+    (inner : Error → Outer) where
+  -- It gives what the future inside gives.
+  abbrev pub Through : (first last : F) → Poll (Result Response Outer) → Type 𝓁
+  Through first last after =
+      (before : Poll (Result Response Error)) × reaches first last before × (after ≡ turned inner before)
+
+  -- It is a future that was let in, or a refusal.
+  abbrev pub Gated : {Refusal : Type 0} (own : Refusal → Outer) (start now : F ⊎ Option Refusal)
+      → Poll (Result Response Outer) → Type 𝓁
+  Gated _ (inl first) (inl last) after = Through first last after
+  Gated _ (inl _) (inr _) _ = Lift ⊥
+  Gated _ (inr refusal) now Pending = Lift (now ≡ inr refusal)
+  Gated {Refusal} own (inr refusal) _ (Ready after) =
+      Lift ((it : Refusal) × (refusal ≡ Some it) × (after ≡ Err (own it)))
+
+  -- Either the future was first, or the clock was.
+  abbrev pub Raced : {C Late : Type 0} (clocks : C → C → Poll (Unit {0}) → Type 𝓁) (own : Late → Outer)
+      (first last : F) (first_clock last_clock : C) (first_late last_late : Option Late)
+      → Poll (Result Response Outer) → Type 𝓁
+  Raced clocks _ first last first_clock last_clock first_late last_late Pending =
+      reaches first last Pending × clocks first_clock last_clock Pending × (last_late ≡ first_late)
+  Raced {C} {Late} clocks own first last first_clock last_clock first_late _ (Ready after) =
+      Through first last (Ready after)
+      ⊎ (late : Late) × clocks first_clock last_clock (Ready tt) × (first_late ≡ Some late) × (after ≡ Err (own late))

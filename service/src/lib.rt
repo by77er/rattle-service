@@ -1,14 +1,19 @@
 //! Services and layers.
 #![targets("x86_64-linux")]
 
+mod error;
+mod gate;
+mod holding;
 mod layer;
 mod parts;
+mod race;
 mod service;
 mod shares;
 mod slots;
 mod set_header;
 mod then;
 
+pub use error::LayerError;
 pub use layer::{Identity, Layer, Stack};
 pub use parts::Headers;
 pub use service::Service;

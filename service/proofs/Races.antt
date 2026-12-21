@@ -1,0 +1,59 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Races ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_service.crate.needs use race-impl-Future-for-Race-F-C-Late-poll-returns-goal
+from Rattle.rattle_service.crate.proofs.Moves use arrive, back, was_pending, was_ready
+from Rattle.rattle_service.specs.Futures use Raced
+from Rattle.rattle_service.types use Inner, Own, error-LayerError as LayerError, race-Race as Race
+from RattleGenerated.Prelude use Pending, Poll, Ready, Result, inl, inr, ◌≡◌
+from std.Path use refl, subst, ◌∙◌
+
+pub race-impl-Future-for-Race-F-C-Late-poll-returns {𝓁} : race-impl-Future-for-Race-F-C-Late-poll-returns-goal {𝓁}
+race-impl-Future-for-Race-F-C-Late-poll-returns generics known =
+  let reaches = generics.F-Future.reaches in
+  let clocks = generics.C-Future.reaches in
+  let Its : Type 0 = Race generics.F.Value generics.C.Value generics.Late.Value in
+  let now = known.args.self.new in
+  let Goes = λ (start : Its). Raced reaches Inner clocks Own
+      start.future now.future start.clock now.clock start.late now.late in
+  record {
+    advances = λ start before.
+      let polled = known.poll.ensures.advances start.future before.0 in
+      elim known.match-through.branch [
+        inl way ↦ back (Goes start) way.value-is
+          (inl (known.poll.result, arrive reaches start.future (grind only known.end-self) refl polled,
+            grind only (way.in-Ready.is, known.through.ensures.value)))
+      | inr way ↦
+          let ticked = way.poll-in-Pending.ensures.advances start.clock before.1 in
+          elim way.match-poll.branch [
+            inl late ↦ back (Goes start) (way.value-is ∙ late.value-is)
+              (inr (late.unwrap.result,
+                arrive clocks start.clock (grind only (known.end-self, way.self-clock-is)) late.in-Ready-poll.is ticked,
+                grind only (before.2, late.take.ensures.value, late.unwrap.ensures.value), refl))
+          | inr early ↦ back (Goes start) (way.value-is ∙ early.value-is)
+              (arrive reaches start.future (grind only known.end-self)
+                  (was_pending {Outer = LayerError generics.Late.Value generics.Error.Value} Inner known.poll.result (grind only (way.in-Pending.is, known.through.ensures.value)))
+                  polled,
+                arrive clocks start.clock (grind only (known.end-self, way.self-clock-is)) early.in-Pending-poll.is ticked,
+                grind only (known.end-self, way.self-late-is, early.self-late-is, before.2)) ] ];
+    can_finish = λ output is.
+      elim known.match-through.branch [
+        inl way ↦
+          let (middle, ready) = was_ready Inner known.poll.result {output = way.in-Ready.field-0}
+              (grind only (way.in-Ready.is, known.through.ensures.value)) in
+          let (first, polled) = known.poll.ensures.can_finish middle ready in
+          let start : Its = record { future = first; clock = known.args.self.old.clock; late = known.args.self.old.late } in
+          (start, back (Goes start) way.value-is
+            (inl (known.poll.result, arrive reaches first (grind only known.end-self) refl polled,
+              grind only (way.in-Ready.is, known.through.ensures.value))))
+      | inr way ↦ elim way.match-poll.branch [
+            inl late ↦
+              let (first, ticked) = way.poll-in-Pending.ensures.can_finish late.in-Ready-poll.field-0 late.in-Ready-poll.is in
+              let start : Its = record {
+                future = known.args.self.old.future; clock = first; late = known.args.self.old.late } in
+              (start, back (Goes start) (way.value-is ∙ late.value-is)
+                (inr (late.unwrap.result,
+                  arrive clocks first (grind only (known.end-self, way.self-clock-is)) late.in-Ready-poll.is ticked,
+                  grind only (late.take.ensures.value, late.unwrap.ensures.value), refl)))
+          | inr early ↦ grind only (is, way.value-is, early.value-is) ] ];
+    waits = λ _ _. refl;
+  }

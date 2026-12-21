@@ -1,0 +1,43 @@
+//! A future that keeps something for as long as it lives.
+
+use std::future::Future;
+use std::task::{Context, Poll};
+
+/// Does what the future does. Whether it ends or is canceled, `kept` is dropped with it, after the future.
+#[derive(Drop)]
+pub struct Holding<F, K> {
+    pin future: F,
+    kept: K,
+}
+
+impl<F, K> Holding<F, K> {
+    pub fn new(future: F, kept: K) -> Holding<F, K>
+        ensures { (result.future ≡ future) × (result.kept ≡ kept) }
+    {
+        Holding { future, kept }
+    }
+}
+
+impl<F: Drop, K: Drop> Holding<F, K> {
+    /// Cancels it. Its contract is the proof that this drops both, whatever `K` is.
+    pub fn cancel(self)
+        ensures { F-Drop.dropped self.future × K-Drop.dropped self.kept }
+    {
+        let _it = self;
+    }
+}
+
+impl<F: Future + Drop, K: Drop> Future for Holding<F, K> {
+    type Output = F::Output;
+
+    ghost reaches = { λ start now result. F-Future.reaches start.future now.future result × (now.kept ≡ start.kept) };
+
+    /// What finishing it shows: it has let go of what it kept.
+    ghost finished = { λ it. K-Drop.dropped it.kept };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<F::Output> {
+        self.future.poll(context)
+    }
+
+    fn finish(pin self) {}
+}

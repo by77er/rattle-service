@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Gates ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_service.crate.needs use
+    gate-impl-Future-for-Gate-F-Refusal-poll-returns-goal, holding-impl-Future-for-Holding-F-K-poll-returns-goal
+from Rattle.rattle_service.crate.proofs.Moves use arrive, back, was_ready
+from Rattle.rattle_service.specs.Futures use Gated, passed, turned
+from Rattle.rattle_service.types use
+    Inner, Open, Own, Shut, error-LayerError as LayerError, gate-Gate as Gate, holding-Holding as Holding
+from RattleGenerated.Prelude use Err, Option, Pending, Poll, Ready, Result, Some, inl, inr, ◌≡◌, ◌⊎◌
+from std.Path use refl, subst, ◌∙◌
+
+pub holding-impl-Future-for-Holding-F-K-poll-returns {𝓁} : holding-impl-Future-for-Holding-F-K-poll-returns-goal {𝓁}
+holding-impl-Future-for-Holding-F-K-poll-returns generics known =
+  let reaches = generics.F-Future.reaches in
+  record {
+    advances = λ start before.
+      (arrive reaches start.future (grind only known.end-self) refl
+          (known.poll.ensures.advances start.future before.0),
+        grind only (known.end-self, before.1));
+    can_finish = λ output is.
+      let (first, polled) = known.poll.ensures.can_finish output is in
+      let start : Holding generics.F.Value generics.K.Value =
+        record { future = first; kept = known.args.self.old.kept } in
+      (start, (arrive reaches first (grind only known.end-self) refl polled, grind only known.end-self));
+    waits = λ _ _. refl;
+  }
+
+abbrev view : {F Refusal : Type 0} → Gate F Refusal → F ⊎ Option Refusal
+view (Open future) = inl future
+view (Shut refusal) = inr refusal
+
+mod _ {𝓁} {F Response Error Refusal : Type 0} (reaches : F → F → Poll (Result Response Error) → Type 𝓁) where
+  abbrev Reaches : (start now : F ⊎ Option Refusal) → Poll (Result Response (LayerError Refusal Error)) → Type 𝓁
+  Reaches = Gated reaches Inner Own
+
+  opened : {old new : F} {result : Poll (Result Response Error)} (start : F ⊎ Option Refusal)
+      → ((first : F) → reaches first old Pending → reaches first new result)
+      → Reaches start (inl old) Pending
+      → Reaches start (inl new) (turned Inner result)
+  opened (inl first) advances (before, reached, is) =
+    (_, advances first (subst (reaches first _) (grind only is) reached), refl)
+  opened {old} (inr refusal) _ waits = grind only (waits.lower)
+
+  closed : {refusal after : Option Refusal} {own : Refusal} (start : F ⊎ Option Refusal)
+      → refusal ≡ Some own
+      → Reaches start (inr refusal) Pending
+      → Reaches start (inr after) (Ready (Err (Own own)))
+  closed (inl _) _ never = record { lower = never.lower }
+  closed {refusal} {after} {own} (inr _) has waits = record { lower = (own, grind only (has, waits.lower), refl) }
+
+pub gate-impl-Future-for-Gate-F-Refusal-poll-returns {𝓁} : gate-impl-Future-for-Gate-F-Refusal-poll-returns-goal {𝓁}
+gate-impl-Future-for-Gate-F-Refusal-poll-returns generics known =
+  let reaches = generics.F-Future.reaches in
+  let Its : Type 0 = Gate generics.F.Value generics.Refusal.Value in
+  let Goes = λ (start now : Its). Reaches reaches (view start) (view now) in
+  record {
+    advances = λ start before. elim known.match-self.branch [
+        inl way ↦
+          back (λ it. Goes start it known.match-self.value) (known.end-self ∙ way.self-is)
+            (back (Goes start (Open way.borrow-future.new)) (way.value-is ∙ way.through.ensures.value)
+              (opened reaches (view start) way.poll.ensures.advances
+                (subst (λ it. Goes start it Pending) way.in-Open.is before)))
+      | inr way ↦
+          back (λ it. Goes start it known.match-self.value) (known.end-self ∙ way.self-is)
+            (back (Goes start (Shut way.borrow-refusal.new)) way.value-is
+              (closed reaches (view start) (grind only (way.take.ensures.value, way.unwrap.ensures.value))
+                (subst (λ it. Goes start it Pending) way.in-Shut.is before))) ];
+    can_finish = λ output is. elim known.match-self.branch [
+        inl way ↦
+          let (middle, ready) = was_ready Inner way.poll.result {output = output}
+              (grind only (is, way.value-is, way.through.ensures.value)) in
+          let (first, reached) = way.poll.ensures.can_finish middle ready in
+          (Open first,
+            back (λ it. Goes (Open first) it known.match-self.value) (known.end-self ∙ way.self-is)
+              (way.poll.result, reached, way.value-is ∙ way.through.ensures.value))
+      | inr way ↦
+          (Shut way.in-Shut.field-0,
+            back (λ it. Goes (Shut way.in-Shut.field-0) it known.match-self.value) (known.end-self ∙ way.self-is)
+              (back (Goes (Shut way.in-Shut.field-0) (Shut way.borrow-refusal.new)) way.value-is
+                (record { lower = (way.unwrap.result,
+                    grind only (way.take.ensures.value, way.unwrap.ensures.value), refl) }))) ];
+    waits = λ _ _. refl;
+  }

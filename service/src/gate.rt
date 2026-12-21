@@ -1,0 +1,38 @@
+//! A future that a layer may refuse to start.
+
+ghost { from Rattle.rattle_service.specs.Futures use Gated };
+ghost { from Rattle.rattle_service.types use Inner, Open, Own, Shut };
+
+use crate::error::{self, LayerError};
+use std::future::Future;
+use std::task::{Context, Poll};
+
+/// Does what the future does, or gives the refusal at once.
+#[derive(Drop)]
+pub enum Gate<F, Refusal> {
+    Open(pin F),
+    Shut(Option<Refusal>),
+}
+
+impl<F, Refusal: Drop, Response: Drop, Error: Drop> Future for Gate<F, Refusal>
+where
+    F: Future<Output = Result<Response, Error>> + Drop,
+{
+    type Output = Result<Response, LayerError<Refusal, Error>>;
+
+    ghost reaches = {
+        λ start now.
+            Gated F-Future.reaches Inner Own
+                (elim start [ Open future ↦ inl future | Shut refusal ↦ inr refusal ])
+                (elim now [ Open future ↦ inl future | Shut refusal ↦ inr refusal ])
+    };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<Result<Response, LayerError<Refusal, Error>>> {
+        match self {
+            Gate::Open(future) => error::through(future.poll(context)),
+            Gate::Shut(refusal) => Poll::Ready(Err(LayerError::Own(refusal.take().unwrap()))),
+        }
+    }
+
+    fn finish(pin self) {}
+}

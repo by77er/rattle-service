@@ -1,0 +1,50 @@
+//! A future with a time limit.
+
+ghost { from Rattle.rattle_service.specs.Futures use Raced };
+ghost { from Rattle.rattle_service.types use Inner, Own };
+
+use crate::error::{self, LayerError};
+use std::future::Future;
+use std::task::{Context, Poll};
+
+/// Gives the future's result, or `late` if the clock is ready while the future is not.
+#[derive(Drop)]
+pub struct Race<F, C, Late> {
+    pin future: F,
+    pin clock: C,
+    late: Option<Late>,
+}
+
+impl<F, C, Late> Race<F, C, Late> {
+    pub fn new(future: F, clock: C, late: Late) -> Race<F, C, Late>
+        ensures { (result.future ≡ future) × (result.clock ≡ clock) × (result.late ≡ Some late) }
+    {
+        Race { future, clock, late: Some(late) }
+    }
+}
+
+impl<F, C, Late: Drop, Response: Drop, Error: Drop> Future for Race<F, C, Late>
+where
+    F: Future<Output = Result<Response, Error>> + Drop,
+    C: Future<Output = ()> + Drop,
+{
+    type Output = Result<Response, LayerError<Late, Error>>;
+
+    ghost reaches = {
+        λ start now result.
+            Raced F-Future.reaches Inner C-Future.reaches Own
+                start.future now.future start.clock now.clock start.late now.late result
+    };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<Result<Response, LayerError<Late, Error>>> {
+        match error::through(self.future.poll(context)) {
+            Poll::Ready(output) => Poll::Ready(output),
+            Poll::Pending => match self.clock.poll(context) {
+                Poll::Ready(()) => Poll::Ready(Err(LayerError::Own(self.late.take().unwrap()))),
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+
+    fn finish(pin self) {}
+}
