@@ -1,4 +1,4 @@
-//! Services and layers.
+//! Services that turn a request into a response, and layers that wrap them. It knows no protocol and no runtime.
 #![targets("x86_64-linux")]
 
 mod authorize;

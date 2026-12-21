@@ -1,0 +1,50 @@
+# rattle-service
+
+Services and layers for [Rattle](https://github.com/anthropics/rattle), with proofs. A service takes a request and
+gives a response, some time later. A layer wraps a service in another one. The library knows no protocol and no
+runtime: what a layer needs of a request, a response or the world, it asks for through a small trait.
+
+```rust
+let guarded = Stack {
+    inner: ConcurrencyLayer { slots: Arc::new(Slots::new(100)) },
+    outer: AuthorizeLayer { check: Token { secret } },
+}
+.layer(handler);
+
+let result = guarded.call(request).await;
+```
+
+In a `Stack`, `inner` wraps the service first, so a request passes `outer` before it.
+
+| Layer | What it does | What it asks for |
+| --- | --- | --- |
+| `AuthorizeLayer` | Refuses a request that a check doesn't allow. | `Check<Request>` |
+| `BodyLimitLayer` | Refuses a body that says it is too large, and cuts one that turns out to be. | `HasBody`, `Body` |
+| `TimeoutLayer` | Gives up on a slow call. | `Clock` |
+| `ConcurrencyLayer` | Refuses a call while all slots are taken. A call gives its slot back when it ends or is dropped. | nothing |
+| `SetHeaderLayer` | Sets a header of each response. | `Headers` |
+| `RequestIdLayer` | Gives each request an ID, and its response the same one. | `Headers`, `Ids` |
+| `LoggingLayer` | Tells a log when a call begins and how it ends. | `Log<Request>`, `Span<Result>` |
+| `RecoveringLayer` | Makes a response of each error, so that layers around it see only responses. | `Recover<Error>` |
+
+A service states what it needs of a request (`accepts`) and what its result has to do with the request (`answers`).
+Each layer states both in terms of the service inside, so what a stack guarantees follows from its layers.
+[`examples/stack`](examples/stack/src/main.rt) has all but the log around any handler, and proves this of the whole:
+only requests with the right token and a limited body reach the handler, every reply has both headers, and a wrong
+token gets status 401. [VERIFICATION.md](VERIFICATION.md) lists what is proved and what is only tested.
+
+## Build
+
+It needs Bazel, and Rattle's source in `../ext/rattle/rattle` (see `MODULE.bazel`).
+
+```sh
+bazel build //...                       # checks every proof
+bazel test //...                        # tries each layer
+bazel run //service:rattle_service.dev  # a quick trial of the proofs
+tests/mutations.py                      # breaks the code in many ways; a proof has to refuse each
+```
+
+## Credits
+
+The design takes after [Rama](https://github.com/plabayo/rama): a service is one `async` function without a readiness
+step, and layers wrap services. The code is our own.
