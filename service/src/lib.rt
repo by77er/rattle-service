@@ -1,0 +1,14 @@
+//! Services and layers.
+#![targets("x86_64-linux")]
+
+mod layer;
+mod parts;
+mod service;
+mod shares;
+mod set_header;
+mod then;
+
+pub use layer::{Identity, Layer, Stack};
+pub use parts::Headers;
+pub use service::Service;
+pub use set_header::{SetHeader, SetHeaderLayer};

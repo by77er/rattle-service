@@ -1,0 +1,12 @@
+-- What polling the library's own futures shows, from what polling the futures inside them shows.
+from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Some, ◌≡◌
+
+-- It waits for the inner future, and then takes one step with its output.
+abbrev pub AfterStep {𝓁} : {F M Middle Output : Type 0}
+    (reaches : F → F → Poll Middle → Type 𝓁) (gives : M → Middle → Output → Type 0)
+    (start now : F) (start_step now_step : Option M) → Poll Output → Type 𝓁
+AfterStep reaches gives start now start_step now_step Pending =
+    reaches start now Pending × (now_step ≡ start_step)
+AfterStep {F} {M} {Middle} reaches gives start now start_step now_step (Ready output) =
+    (step : M) × (middle : Middle)
+    × reaches start now (Ready middle) × (start_step ≡ Some step) × gives step middle output

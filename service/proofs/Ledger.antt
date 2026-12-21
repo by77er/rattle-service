@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ledger ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.rattle_service.crate.needs use
+    shares-gather-needs, shares-ledger-needs, shares-lend-needs, shares-settle-needs
+from Rattle.core.specs.Threads.Algebra.Parts use IsValid, MaySplit, composed
+from Rattle.rattle_service.crate.proofs.Shares use at_most, joined, laws, may_lend, may_settle, settled
+from Rattle.rattle_service.specs.Shares use books, composition, held, lending, settling, written
+from std.Path use ap, sym, subst, ◌∙◌, ◌≡◌
+
+one_more : (n : ℕ) → suc n ≡ n + 1
+one_more n = grind
+
+pub shares-ledger {𝓁} : shares-ledger-needs {𝓁}
+shares-ledger = record { returns = λ known. known.new.ensures.value }
+
+pub shares-lend {𝓁} : (ghosts : _) → shares-lend-needs {𝓁} ghosts
+shares-lend ghosts = record {
+  split-rest-requires-clause-laws = λ _. laws;
+  split-rest-requires-clause-fits = λ known.
+    let was : known.replace.result.part ≡ written (books ghosts.count 0) =
+      grind only (known.requires, known.replace.ensures) in
+    subst (λ it. MaySplit composition it (lending it)) (sym was) (may_lend ghosts.count);
+  returns = λ known.
+    let was : known.replace.result.part ≡ written (books ghosts.count 0) =
+      grind only (known.requires, known.replace.ensures) in
+    let parts = ap lending was in
+    (ap (λ it. it.part) (known.end-ledger ∙ known.split-rest.ensures.left) ∙ ap (λ it. it.0) parts
+        ∙ ap (λ it. written (books it 0)) (one_more ghosts.count),
+      ap (λ it. it.part) known.split-rest.ensures.right ∙ ap (λ it. it.1) parts);
+  returns-clause-names = λ known. grind;
+}
+
+pub shares-gather {𝓁} : (ghosts : _) → shares-gather-needs {𝓁} ghosts
+shares-gather ghosts = record {
+  join-requires = λ known. grind;
+  returns = λ known.
+    (ap (λ it. it.part) known.join.ensures.whole
+        ∙ ap (λ it. composed composition it known.args.right.part) known.requires.0
+        ∙ ap (composed composition (written (held ghosts.amounts.0))) known.requires.1,
+      grind);
+}
+
+pub shares-settle {𝓁} : (ghosts : _) → shares-settle-needs {𝓁} ghosts
+shares-settle ghosts = record {
+  join-requires = λ known. grind;
+  split-rest-requires-clause-laws = λ _. laws;
+  split-rest-requires-clause-fits = λ known.
+    let first : known.replace.result.part ≡ written (books ghosts.count 0) =
+      grind only (known.requires, known.replace.ensures) in
+    let was : known.join.result.part ≡ joined ghosts.count ghosts.amount =
+      ap (λ it. it.part) known.join.ensures.whole
+        ∙ ap (λ it. composed composition it known.args.shares.part) first
+        ∙ ap (composed composition (written (books ghosts.count 0))) known.requires.1 in
+    subst (λ it. MaySplit composition it (settling it)) (sym was)
+      (may_settle ghosts.count ghosts.amount (subst IsValid was known.join.ensures.valid));
+  returns = λ known.
+    let first : known.replace.result.part ≡ written (books ghosts.count 0) =
+      grind only (known.requires, known.replace.ensures) in
+    let was : known.join.result.part ≡ joined ghosts.count ghosts.amount =
+      ap (λ it. it.part) known.join.ensures.whole
+        ∙ ap (λ it. composed composition it known.args.shares.part) first
+        ∙ ap (composed composition (written (books ghosts.count 0))) known.requires.1 in
+    let valid = subst IsValid was known.join.ensures.valid in
+    let parts = ap settling was ∙ settled ghosts.count ghosts.amount valid in
+    (ap (λ it. it.part) (known.end-ledger ∙ known.split-rest.ensures.left) ∙ ap (λ it. it.0) parts,
+      at_most ghosts.count ghosts.amount valid);
+  returns-clause-names = λ known. grind;
+}

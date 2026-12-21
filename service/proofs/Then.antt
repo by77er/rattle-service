@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Then ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_service.crate.needs use then-impl-Future-for-Then-F-M-poll-returns-goal
+from Rattle.rattle_service.crate.proofs.Moves use arrive, back
+from Rattle.rattle_service.specs.Futures use AfterStep
+from Rattle.rattle_service.types use then-Then as Then
+from RattleGenerated.Prelude use Poll, Some, ◌≡◌
+from std.Logic use inl, inr
+from std.Path use refl, subst
+
+pub then-impl-Future-for-Then-F-M-poll-returns {𝓁} : then-impl-Future-for-Then-F-M-poll-returns-goal {𝓁}
+then-impl-Future-for-Then-F-M-poll-returns generics known =
+  let reaches = generics.F-Future.reaches in
+  let now = known.args.self.new in
+  let Reaches = λ (start : Then generics.F.Value generics.M.Value). AfterStep reaches generics.M-Step.gives start.future now.future start.step now.step in
+  record {
+    advances = λ start before.
+      let polled = known.poll.ensures.advances start.future before.0 in
+      elim known.match-poll.branch [
+        inl way ↦ back (Reaches start) way.value-is
+          (arrive reaches start.future (grind only known.end-self) way.in-Pending.is polled,
+            grind only (known.end-self, before.1, way.self-step-is))
+      | inr way ↦ back (Reaches start) way.value-is
+          (way.unwrap.result, way.in-Ready.field-0,
+            arrive reaches start.future (grind only known.end-self) way.in-Ready.is polled,
+            grind only (before.1, way.take.ensures.value, way.unwrap.ensures.value),
+            way.step.ensures.value) ];
+    can_finish = λ output is. elim known.match-poll.branch [
+        inl way ↦ grind only (way.value-is, is)
+      | inr way ↦
+          let (first, polled) = known.poll.ensures.can_finish way.in-Ready.field-0 way.in-Ready.is in
+          let start : Then generics.F.Value generics.M.Value = record { future = first; step = known.args.self.old.step } in
+          (start, back (Reaches start) way.value-is
+            (way.unwrap.result, way.in-Ready.field-0,
+              arrive reaches first (grind only known.end-self) way.in-Ready.is polled,
+              grind only (way.take.ensures.value, way.unwrap.ensures.value),
+              way.step.ensures.value)) ];
+    waits = λ _ _. refl;
+  }

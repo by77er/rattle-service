@@ -1,0 +1,11 @@
+-- What a layer does to a result, whatever its response type is.
+from RattleGenerated.Prelude use Err, Ok, Option, Result, Some, ◌≡◌
+
+-- The response has the header, and is otherwise the same as before. An error stays as it was.
+abbrev pub WithHeader : {Response Error Name Value : Type 0} (header : Response → Name → Option Value)
+    (name : Name) (value : Value) (before after : Result Response Error) → Type 0
+WithHeader header name value (Ok before) (Ok after) =
+    (header after name ≡ Some value)
+    × ((other : _) → (other ≡ name → ⊥) → header after other ≡ header before other)
+WithHeader _ _ _ (Err before) (Err after) = after ≡ before
+WithHeader _ _ _ _ _ = ⊥

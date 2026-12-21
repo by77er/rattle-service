@@ -1,0 +1,105 @@
+-- The ledger's algebra has its laws, and lending and settling keep it whole.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Threads.Algebra.Parts use IsAlgebra, IsValid, MaySplit, composed
+from Rattle.rattle_service.specs.Shares use
+    Shares, books, both, clash, composition, held, lending, read, settling, written
+from RattleOwnership.Model use Model, number, pair
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+read_written : (s : Shares) → read (written s) ≡ s
+read_written clash = refl
+read_written (held _) = refl
+read_written (books _ _) = refl
+
+commute : (a b : Shares) → both a b ≡ both b a
+commute (held a) (held b) = ap held (grind)
+commute (held _) (books _ _) = refl
+commute (held _) clash = refl
+commute (books _ _) (held _) = refl
+commute (books _ _) (books _ _) = refl
+commute (books _ _) clash = refl
+commute clash (held _) = refl
+commute clash (books _ _) = refl
+commute clash clash = refl
+
+nothing : (a : Shares) → both a clash ≡ clash
+nothing (held _) = refl
+nothing (books _ _) = refl
+nothing clash = refl
+
+regroup : (a b c : Shares) → both (both a b) c ≡ both a (both b c)
+regroup (held a) (held b) (held c) = ap held (grind)
+regroup (held a) (held b) (books n k) = grind
+regroup (held a) (books n k) (held c) = grind
+regroup (held a) (books n k) (books m j) = grind
+regroup (books n k) (held b) (held c) = grind
+regroup (books n k) (held b) (books m j) = grind
+regroup (books n k) (books m j) (held c) = grind
+regroup (books _ _) (books _ _) (books _ _) = refl
+regroup clash _ _ = refl
+regroup (held _) clash _ = refl
+regroup (books _ _) clash _ = refl
+regroup (held _) (held _) clash = refl
+regroup (held a) (books n k) clash = nothing (both (held a) (books n k))
+regroup (books n k) (held b) clash = nothing (both (books n k) (held b))
+regroup (books _ _) (books _ _) clash = refl
+
+valid_right : (a : Shares) (b : Model) → IsValid (written (both a (read b))) → IsValid b
+valid_right a (number zero) valid = subst (λ it. IsValid (written it)) (nothing a) valid
+valid_right _ (number (suc _)) _ = refl
+valid_right _ (pair _ _) _ = refl
+
+pub laws : IsAlgebra composition
+laws = (
+  (λ a b. ap written (commute (read a) (read b))),
+  (λ a b c. ap written
+    (ap (λ it. both it (read c)) (read_written (both (read a) (read b)))
+      ∙ regroup (read a) (read b) (read c)
+      ∙ sym (ap (both (read a)) (read_written (both (read b) (read c)))))),
+  (λ a b. valid_right (read a) b))
+
+-- What is beside a ledger of n shares fits beside one of n + 1, and one share.
+lends : (n : ℕ) (rest : Shares) → IsValid (written (both (books n 0) rest))
+    → IsValid (written (both (books (suc n) 1) rest))
+lends n (held k) valid = grind
+lends _ (books _ _) valid = valid
+lends _ clash valid = valid
+
+one_more : (n : ℕ) → both (books (suc n) 0) (held 1) ≡ books (suc n) 1
+one_more n = grind
+
+pub may_lend : (n : ℕ) → MaySplit composition (written (books n 0)) (lending (written (books n 0)))
+may_lend n =
+  (subst (λ it. IsValid (written it)) (sym (one_more n)) refl,
+    λ others valid. subst (λ it. IsValid (written (both (read (written it)) (read others)))) (sym (one_more n))
+      (lends n (read others) valid))
+
+-- A ledger with k shares beside it counts at least those, and may forget them.
+abbrev pub joined : (n k : ℕ) → Model
+joined n k = composed composition (written (books n 0)) (written (held k))
+
+pub at_most : (n k : ℕ) → IsValid (joined n k) → k ≤ n
+at_most n k valid = grind
+
+beside : (n k : ℕ) → IsValid (joined n k) → both (books n 0) (held k) ≡ books n k
+beside n k valid = grind
+
+settles : (n k : ℕ) (rest : Shares) → IsValid (written (both (books n k) rest))
+    → IsValid (written (both (books (n - k) 0) rest))
+settles n k (held j) valid = grind
+settles _ _ (books _ _) valid = valid
+settles _ _ clash valid = valid
+
+none_more : (n : ℕ) → both (books n 0) (held 0) ≡ books n 0
+none_more n = grind
+
+pub may_settle : (n k : ℕ) → IsValid (joined n k) → MaySplit composition (joined n k) (settling (joined n k))
+may_settle n k valid =
+  subst (λ it. MaySplit composition (written it) (settling (written it))) (sym (beside n k valid))
+    (subst (λ it. IsValid (written it)) (sym (none_more (n - k))) refl,
+      λ others fits. subst (λ it. IsValid (written (both (read (written it)) (read others))))
+        (sym (none_more (n - k))) (settles n k (read others) fits))
+
+pub settled : (n k : ℕ) → IsValid (joined n k)
+    → settling (joined n k) ≡ (written (books (n - k) 0), written (held 0))
+settled n k valid = ap (λ it. settling (written it)) (beside n k valid)

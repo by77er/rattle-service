@@ -1,0 +1,47 @@
+//! Layers, which each make a service from another.
+
+/// Wraps an `S` in a service that does more.
+pub trait Layer<S> {
+    type Service;
+
+    /// How the service that it makes relates to the inner one.
+    ghost wraps: { Self → S → Self-Service → Type 0 };
+
+    fn layer(self, inner: S) -> Self::Service
+        ensures { wraps self inner result };
+}
+
+/// Two layers as one. `inner` wraps the service first.
+#[derive(Drop)]
+pub struct Stack<Inner, Outer> {
+    pub inner: Inner,
+    pub outer: Outer,
+}
+
+impl<S, Inner: Layer<S>, Outer: Layer<Inner::Service>> Layer<S> for Stack<Inner, Outer> {
+    type Service = Outer::Service;
+
+    ghost wraps = {
+        λ self inner made.
+            (middle : _) × Inner-Layer.wraps self.inner inner middle × Outer-Layer.wraps self.outer middle made
+    };
+
+    fn layer(self, inner: S) -> Outer::Service {
+        let Stack { inner: first, outer } = self;
+        outer.layer(first.layer(inner))
+    }
+}
+
+/// Adds nothing.
+#[derive(Drop)]
+pub struct Identity;
+
+impl<S> Layer<S> for Identity {
+    type Service = S;
+
+    ghost wraps = { λ _ inner made. made ≡ inner };
+
+    fn layer(self, inner: S) -> S {
+        inner
+    }
+}

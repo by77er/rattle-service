@@ -1,0 +1,74 @@
+//! One service in one layer.
+
+use rattle_service::{Headers, Layer, Service, SetHeaderLayer};
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+
+/// A response with one header, whose name is 7.
+#[derive(Drop)]
+struct Reply {
+    body: u8,
+    seven: Option<u8>,
+}
+
+#[derive(Drop)]
+struct Seven;
+
+impl Headers for Reply {
+    type Name = Seven;
+    type Value = u8;
+
+    ghost header = { λ self _. self.seven };
+
+    fn header(&self, _name: &Seven) -> Option<u8> {
+        self.seven
+    }
+
+    fn set_header(&mut self, _name: &Seven, value: &u8) {
+        self.seven = Some(*value);
+    }
+}
+
+#[derive(Drop)]
+struct Double;
+
+impl Service<u8> for Double {
+    type Response = Reply;
+    type Error = ();
+
+    ghost accepts = { λ _ request. request < 100 };
+    ghost answers = {
+        λ _ request result. (reply : _) × (result ≡ Ok reply) × (reply.body ≡ 2 * request)
+    };
+
+    fn call(&self, request: u8) -> impl Future<Output = Result<Reply, ()>> + Drop + Send {
+        async move
+            requires { request < 100 }
+            ensures { (reply : _) × (result ≡ Ok reply) × (reply.body ≡ 2 * request) }
+        {
+            Ok(Reply { body: 2 * request, seven: None })
+        }
+    }
+}
+
+fn block_on<F: Future + Drop>(mut future: F) -> F::Output
+    requires { F-Future.reaches future future Poll.Pending }
+    ensures { (last : F) × F-Future.reaches future last (Poll.Ready result) }
+{
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = F::poll(&pin mut future, &mut context) {
+            return output;
+        }
+    }
+}
+
+fn main() -> u8
+    ensures { result ≡ 47 }
+{
+    let service = SetHeaderLayer { name: Seven, value: 7 }.layer(Double);
+    match block_on(service.call(20)) {
+        Ok(Reply { body, seven: Some(seven) }) => body + seven,
+        _ => 1,
+    }
+}

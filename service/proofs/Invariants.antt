@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.rattle_service.crate.given use shares-ledger-given, shares-lend-given, shares-settle-given
+from Rattle.rattle_service.specs.Shares use books, lending, settling, written
+from RattleOwnership.Model use number
+
+abbrev pub shares-ledger {𝓁} : shares-ledger-given {𝓁}
+shares-ledger = record { new-ghosts = record { part = written (books 0 0) } }
+
+abbrev pub shares-lend {𝓁} : (ghosts : _) → shares-lend-given {𝓁} ghosts
+shares-lend _ = record { new-ghosts = record { part = number 0 }; split-rest-ghosts = record { parts = lending } }
+
+abbrev pub shares-settle {𝓁} : (ghosts : _) → shares-settle-given {𝓁} ghosts
+shares-settle _ = record {
+  new-ghosts = λ _. record { part = number 0 };
+  split-rest-ghosts = λ _. record { parts = settling };
+}

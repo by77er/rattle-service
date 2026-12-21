@@ -1,0 +1,47 @@
+-- Ghost state that counts what was lent. One ledger says how many shares there are, and each share is one of them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Threads.Algebra.Parts use Composition, Owned, composing
+from RattleOwnership.Model use Model, number, pair
+from native.Bool use leb
+from std.Bool use cond
+from std.Path use ◌≡◌
+
+-- `held n` is n shares together. `books n k` is a ledger for n shares, with k of them beside it.
+pub data Shares : Type 0 where
+  held : ℕ → Shares
+  books : ℕ → ℕ → Shares
+  clash : Shares
+
+abbrev pub read : Model → Shares
+read (number zero) = clash
+read (number (suc n)) = held n
+read (pair (number n) (number k)) = books n k
+read (pair _ _) = clash
+
+abbrev pub written : Shares → Model
+written clash = number 0
+written (held n) = number (suc n)
+written (books n k) = pair (number n) (number k)
+
+-- No more shares can be beside a ledger than it says, and there are never two ledgers.
+abbrev pub both : Shares → Shares → Shares
+both (held a) (held b) = held (a + b)
+both (books n k) (held b) = cond (leb (k + b) n) (books n (k + b)) clash
+both (held a) (books n k) = cond (leb (k + a) n) (books n (k + a)) clash
+both _ _ = clash
+
+abbrev pub composition : Composition
+composition = composing (λ a b. written (both (read a) (read b)))
+
+abbrev pub is_ledger : Owned → ℕ → Type 0
+is_ledger it n = it.part ≡ written (books n 0)
+
+abbrev pub holds : Owned → ℕ → Type 0
+holds it n = it.part ≡ written (held n)
+
+-- One more share, or fewer: all those that are beside the ledger are gone.
+abbrev pub lending : Model → Model × Model
+lending m = elim (read m) [ books n _ ↦ (written (books (suc n) 0), written (held 1)) | _ ↦ (number 0, number 0) ]
+
+abbrev pub settling : Model → Model × Model
+settling m = elim (read m) [ books n k ↦ (written (books (n - k) 0), written (held 0)) | _ ↦ (number 0, number 0) ]

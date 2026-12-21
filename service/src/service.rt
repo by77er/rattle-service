@@ -1,0 +1,20 @@
+use std::future::Future;
+
+pub trait Service<Request> {
+    type Response: Drop;
+    type Error: Drop;
+
+    /// What it needs of a request, for `call` to be allowed.
+    ghost accepts: { Self → Request → Type 0 };
+
+    /// What it says of a request's result.
+    ghost answers: { Self → Request → Result Self-Response Self-Error → Type 0 };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<Self::Response, Self::Error>> + Drop + Send
+        requires { accepts self.now request }
+        ensures starts { Self-call-result-Future.reaches result result Poll.Pending }
+        ensures answers {
+            (last : _) → (output : _) → Self-call-result-Future.reaches result last (Poll.Ready output)
+            → answers self.now request output
+        };
+}

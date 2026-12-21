@@ -1,0 +1,19 @@
+//! What a layer asks of a request, a response, or the world.
+
+/// Named values, such as a message's headers.
+pub trait Headers {
+    type Name;
+    type Value;
+
+    ghost header: { Self → Self-Name → Option Self-Value };
+
+    fn header(&self, name: &Self::Name) -> Option<Self::Value>
+        ensures { result ≡ header self.now name.now };
+
+    /// Replaces what had that name.
+    fn set_header(&mut self, name: &Self::Name, value: &Self::Value)
+        ensures set { header self.new name.now ≡ Some value.now }
+        ensures others {
+            (other : Self-Name) → (other ≡ name.now → ⊥) → header self.new other ≡ header self.old other
+        };
+}

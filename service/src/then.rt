@@ -1,0 +1,45 @@
+ghost { from Rattle.rattle_service.specs.Futures use AfterStep };
+
+use std::future::Future;
+use std::task::{Context, Poll};
+
+pub trait Step<Input> {
+    type Output;
+
+    ghost gives: { Self → Input → Self-Output → Type 0 };
+
+    fn step(self, input: Input) -> Self::Output
+        ensures { gives self input result };
+}
+
+#[derive(Drop)]
+pub struct Then<F, M> {
+    pin future: F,
+    step: Option<M>,
+}
+
+impl<F, M> Then<F, M> {
+    pub fn new(future: F, step: M) -> Then<F, M>
+        ensures { (result.future ≡ future) × (result.step ≡ Some step) }
+    {
+        Then { future, step: Some(step) }
+    }
+}
+
+impl<F: Future + Drop, M: Step<F::Output> + Drop> Future for Then<F, M> {
+    type Output = M::Output;
+
+    ghost reaches = {
+        λ start now result.
+            AfterStep F-Future.reaches M-Step.gives start.future now.future start.step now.step result
+    };
+
+    fn poll(&pin mut self, context: &mut Context<'_>) -> Poll<M::Output> {
+        match self.future.poll(context) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(middle) => Poll::Ready(self.step.take().unwrap().step(middle)),
+        }
+    }
+
+    fn finish(pin self) {}
+}

@@ -1,0 +1,81 @@
+//! Sets a header of each response.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use WithHeader };
+
+use crate::layer::Layer;
+use crate::parts::Headers;
+use crate::service::Service;
+use crate::then::{Step, Then};
+use std::future::Future;
+
+#[derive(Drop)]
+pub struct SetHeaderLayer<Name, Value> {
+    pub name: Name,
+    pub value: Value,
+}
+
+impl<S, Name, Value> Layer<S> for SetHeaderLayer<Name, Value> {
+    type Service = SetHeader<S, Name, Value>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; name = self.name; value = self.value } };
+
+    fn layer(self, inner: S) -> SetHeader<S, Name, Value> {
+        let SetHeaderLayer { name, value } = self;
+        SetHeader { inner, name, value }
+    }
+}
+
+/// Every response has the header. An error is passed on as it is.
+#[derive(Drop)]
+pub struct SetHeader<S, Name, Value> {
+    pub inner: S,
+    pub name: Name,
+    pub value: Value,
+}
+
+#[derive_where(Drop)]
+struct Setting<'a, Name, Value> {
+    name: &'a Name,
+    value: &'a Value,
+}
+
+impl<Response: Drop, Error: Drop, Name, Value> Step<Result<Response, Error>> for Setting<'_, Name, Value>
+where
+    Response: Headers<Name = Name, Value = Value>,
+{
+    type Output = Result<Response, Error>;
+
+    ghost gives = {
+        λ self before after. WithHeader Response-Headers.header self.name.now self.value.now before after
+    };
+
+    fn step(self, before: Result<Response, Error>) -> Result<Response, Error> {
+        match before {
+            Ok(mut response) => {
+                response.set_header(self.name, self.value);
+                Ok(response)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<Request, S, Name: Sync, Value: Sync> Service<Request> for SetHeader<S, Name, Value>
+where
+    S: Service<Request>,
+    S::Response: Headers<Name = Name, Value = Value>,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+
+    ghost accepts = { λ self request. S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            (before : _) × S-Service.answers self.inner request before
+            × WithHeader S-Response-Headers.header self.name self.value before result
+    };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {
+        Then::new(self.inner.call(request), Setting { name: &self.name, value: &self.value })
+    }
+}

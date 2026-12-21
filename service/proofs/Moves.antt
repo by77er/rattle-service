@@ -1,0 +1,29 @@
+-- How a fact about a future follows it from one name to another.
+from Rattle.rattle_service.specs.Futures use AfterStep
+from RattleGenerated.Prelude use Option, Pending, Poll, Ready, Some
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub back {𝓁 𝓂} : {A : Type 𝓂} {x y : A} (P : A → Type 𝓁) → x ≡ y → P y → P x
+back P same = subst P (sym same)
+
+-- The future was polled into `new` with `result`. If those are `now` and `last`, that is what it reaches.
+pub arrive {𝓁} : {F Output : Type 0} (reaches : F → F → Poll Output → Type 𝓁) (start : F) {now new : F}
+    {result last : Poll Output}
+    → now ≡ new → result ≡ last → reaches start new result → reaches start now last
+arrive reaches start {result} same is polled =
+    back (λ it. reaches start it _) same (subst (λ it. reaches start _ it) is polled)
+
+-- What a service that ends with one step says of its result.
+mod _ {𝓁} {F M Middle Output : Type 0} (reaches : F → F → Poll Middle → Type 𝓁) (gives : M → Middle → Output → Type 0)
+    {future made : F} {step : M} {made_step : Option M} (same : made ≡ future) (has : made_step ≡ Some step) where
+
+  pub step_starts : reaches future future Pending → AfterStep reaches gives made made made_step made_step Pending
+  step_starts fresh = (back (λ it. reaches it it Pending) same fresh, refl)
+
+  pub step_ends : (answers : Middle → Type 0) (last : F) (last_step : Option M) {output : Output}
+      → ((last : F) (middle : Middle) → reaches future last (Ready middle) → answers middle)
+      → AfterStep reaches gives made last made_step last_step (Ready output)
+      → (middle : Middle) × answers middle × gives step middle output
+  step_ends answers last _ {output} says (taken, middle, reached, was, gave) =
+    (middle, says last middle (subst (λ it. reaches it last (Ready middle)) same reached),
+      subst (λ it. gives it middle output) (grind only (was, has)) gave)
