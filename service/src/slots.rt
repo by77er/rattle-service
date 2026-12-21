@@ -66,7 +66,10 @@ impl Slots {
         ensures { (slot : _) → result ≡ Some slot → (slot.of ≡ self) × (slot.share ≡ None → ⊥) }
     {
         let share = self.count.with(|count|
-            ensures { ((count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit)) × IsShareOf count.old.ledger.name 1 result }
+            ensures {
+                ((count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit))
+                × IsShareOf count.old.ledger.name 1 result
+            }
         {
             count.take()
         });

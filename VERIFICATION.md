@@ -35,7 +35,7 @@ request, its proof would fail. That is what "never reaches the inner service" me
 | The inner service gets the request with an ID: its own if it had one, otherwise one from `Ids`. The response gets the same ID. | Proved | `request_id.rt`, `Headers.antt` | The same |
 | Logging changes no request and no result. The log hears of each request, and of that call's own result, with the same span. | Proved | `logging.rt` | |
 | With `Recovering`, every result is a response: the inner one, or one that the hook made of the inner error. | Proved | `recover.rt` | |
-| No layer panics or overflows. | Proved | everywhere | |
+| No arithmetic overflows, and no safe use of the library is undefined behavior. | Proved | everywhere | |
 
 ## Layers together
 
@@ -45,7 +45,7 @@ request, its proof would fail. That is what "never reaches the inner service" me
 | In the example's stack of seven layers around **any** handler: the handler is only ever called with requests that have the right token, and with a body that is limited to the stack's limit. | Proved | `answer` in `examples/stack` |
 | Every reply of that stack has the server header with its value, and an ID, however the call went: refused, too large, busy, timed out, failed or fine. | Proved | the same |
 | A request with the wrong token gets status 401 there. | Proved | the same |
-| The whole program, run on a wrong token, ends with 0, which it gives only if the reply has 401 and both headers. | Proved | `main` in `examples/stack` |
+| If the whole program, run on a wrong token, ends, it ends with 0, which it gives only if the reply has 401 and both headers. | Proved | `main` in `examples/stack` |
 | A handler that counts the bytes of its body never counts more than the limit. | Proved | `Sum` in `examples/toy` |
 
 These follow from the contracts of the layers alone. The proof in `examples/stack` never looks into their code.
@@ -57,6 +57,8 @@ These follow from the contracts of the layers alone. The proof in `examples/stac
   lock that others change, so there is no statement of the form "the count is now one less" to prove. A `Slot` that
   forgot its share would be a leak, and the proofs wouldn't notice. (The limit would still hold.) The tests
   cancel calls before their first poll, while they wait, and at random over 100,000 steps, and count the free slots after.
+- **That nothing panics.** Rattle's proofs allow a panic unless a function rules it out, and these don't, since the
+  inner service may panic. A layer's own future panics only if it is polled again after it was ready, as an `async fn`'s does.
 - **That a call ends.** Nothing here says that a future is ever ready, or that a timeout comes in time. That is up to the
   inner service, the clock and the executor. Nor is it proved that a pending call wakes its task. Each future here polls
   those inside with the caller's own context, and returns `Pending` only if they did.
@@ -65,7 +67,7 @@ These follow from the contracts of the layers alone. The proof in `examples/stac
   still being sent no longer counts. A timeout ends there too.
 - **`mem::forget`.** A future that is forgotten and never dropped keeps its slot, as in Rust.
 - **The answers when a result is refused.** `Busy` is proved to be a possible result, but `answers` doesn't say that the slots
-  were all taken at that moment. `try_take` is proved to refuse only then, and the tests compare it with a count.
+  were all taken at that moment. `Count::take` is proved to refuse only then, and the tests compare it with a count.
 - **The log's order.** That the log hears of a request *before* the inner service is called is how the code is written,
   not a theorem.
 

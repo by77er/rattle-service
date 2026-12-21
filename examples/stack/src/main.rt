@@ -36,8 +36,8 @@ fn build<H>(handler: H, secret: u32, most_bytes: u64, slots: Arc<Slots>, limit: 
     SetHeaderLayer { name: Name::Server, value: server }.layer(named)
 }
 
-/// Every call ends with a reply that has both headers. The handler need only be ready for requests with the right token,
-/// whose body is limited: that is all that `requires` asks of it, and so all that can reach it.
+/// Every reply has both headers. The handler need only be ready for requests with the right token, whose body is
+/// limited: that is all that `requires` asks of it, and so all that can reach it.
 async fn answer<H>(served: &Served<H>, ask: Ask<Chunks>) -> Reply
 where
     H: Service<Ask<Limited<Chunks>>, Response = Reply> + Sync,

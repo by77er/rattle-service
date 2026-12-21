@@ -1,6 +1,7 @@
 //! Ghost state that ties a count to the things that it counts. It takes no room and does nothing.
 
-ghost { from Rattle.rattle_service.specs.Shares use AreShares, IsLedger, amount, booked, composition, holds, is_ledger };
+ghost { from Rattle.rattle_service.specs.Shares use AreShares, IsLedger, amount, booked };
+ghost { from Rattle.rattle_service.specs.Shares use composition, holds, is_ledger };
 
 use std::algebra::{Algebra, Element};
 use std::mem;

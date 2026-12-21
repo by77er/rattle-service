@@ -31,8 +31,8 @@ impl<S, C> Layer<S> for TimeoutLayer<C> {
     }
 }
 
-/// Gives the inner service's result, or `TimedOut` once the clock has slept for `limit`. The inner call then ends with this
-/// future, which `.await` drops at once.
+/// Gives the inner service's result, or `TimedOut` once the clock has slept for `limit`. The inner call
+/// then ends with this future, which `.await` drops at once.
 #[derive(Drop)]
 pub struct Timeout<S, C> {
     pub inner: S,
