@@ -1,0 +1,433 @@
+//! Tries each layer. Each check names what it tests, and a failed one ends the program with 1.
+
+#![targets("x86_64-linux")]
+
+use rattle_service::{
+    AuthorizeLayer, Body, BodyLimitLayer, Busy, ConcurrencyLayer, Layer, LayerError, Limited, Log, LoggingLayer,
+    RecoveringLayer, RequestIdLayer, Service, SetHeaderLayer, Slots, Span, Stack, TimedOut, TimeoutLayer, TooLarge,
+    Unauthorized,
+};
+use std::future::{self, Future};
+use std::println;
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::Duration;
+use std::vec::Vec;
+use toy::{Ask, Chunks, Counter, Head, Name, Polls, Reply, Statuses, Sum, Token, block_on};
+
+#[partial]
+#[unconfined]
+fn check(name: &str, holds: bool) {
+    if !holds {
+        println!("FAILED: {name}");
+        process::exit(1);
+    }
+    println!("ok: {name}");
+}
+
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    #[partial]
+    #[unconfined]
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % end
+    }
+}
+
+/// Counts its calls, and how many run at once. Each call is ready after this many polls.
+#[derive(Drop)]
+struct Probe {
+    polls: u64,
+    calls: Arc<AtomicU64>,
+    running: Arc<AtomicU64>,
+}
+
+impl Probe {
+    #[partial]
+    #[unconfined]
+    fn new(polls: u64) -> Probe {
+        Probe { polls, calls: Arc::new(AtomicU64::new(0)), running: Arc::new(AtomicU64::new(0)) }
+    }
+}
+
+struct Working {
+    left: u64,
+    running: Arc<AtomicU64>,
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Future for Working {
+    type Output = Result<Reply, ()>;
+
+    #[partial]
+    #[unconfined]
+    fn poll(&pin mut self, _context: &mut Context<'_>) -> Poll<Result<Reply, ()>> {
+        if self.left == 0 {
+            return Poll::Ready(Ok(Reply { status: 200, total: 0, id: None, server: Some(1) }));
+        }
+        self.left -= 1;
+        Poll::Pending
+    }
+
+    #[partial]
+    #[unconfined]
+    fn finish(pin self) {}
+}
+
+impl<Request: Drop> Service<Request> for Probe {
+    type Response = Reply;
+    type Error = ();
+
+    ghost accepts = { λ _ _. ⊤ };
+    ghost answers = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn call(&self, _request: Request) -> impl Future<Output = Result<Reply, ()>> + Drop + Send {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.running.fetch_add(1, Ordering::SeqCst);
+        Working { left: self.polls, running: self.running.clone() }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn ask(token: u32, sizes: &[u64], declared: Option<u64>) -> Ask<Chunks> {
+    let mut rest = Vec::new();
+    for size in sizes.iter().rev() {
+        let mut chunk = Vec::new();
+        for _ in 0..*size {
+            chunk.push(0u8);
+        }
+        rest.push(chunk);
+    }
+    Ask { head: Head { token, id: None, server: None }, body: Chunks { rest, declared } }
+}
+
+#[partial]
+#[unconfined]
+fn authorization() {
+    let probe = Probe::new(0);
+    let calls = probe.calls.clone();
+    let service = AuthorizeLayer { check: Token { secret: 7 } }.layer(probe);
+    let refused = matches!(block_on(service.call(ask(8, &[], None))), Err(LayerError::Own(Unauthorized)));
+    check("a wrong token is refused", refused);
+    check("a refused request doesn't reach the service", calls.load(Ordering::SeqCst) == 0);
+    check("a right token goes on", block_on(service.call(ask(7, &[], None))).is_ok());
+    check("it reaches the service once", calls.load(Ordering::SeqCst) == 1);
+}
+
+#[partial]
+#[unconfined]
+fn timeouts() {
+    let layer = |limit: u64, polls: u64| {
+        let probe = Probe::new(polls);
+        let running = probe.running.clone();
+        let service = TimeoutLayer { clock: Polls, limit: Duration::from_secs(limit) }.layer(probe);
+        let result = block_on(service.call(()));
+        check("nothing runs after the end", running.load(Ordering::SeqCst) == 0);
+        result
+    };
+    check("a slow call is given up", matches!(layer(3, 1000000), Err(LayerError::Own(TimedOut))));
+    check("a call that is just too slow is given up", matches!(layer(3, 4), Err(LayerError::Own(TimedOut))));
+    check("a call that is ready with the clock is in time", layer(3, 3).is_ok());
+    check("a fast call is in time", layer(3, 0).is_ok());
+}
+
+#[partial]
+#[unconfined]
+fn slots_and_cancels() {
+    let probe = Probe::new(1000000);
+    let running = probe.running.clone();
+    let slots = Arc::new(Slots::new(2));
+    let service = ConcurrencyLayer { slots: slots.clone() }.layer(probe);
+    let mut context = Context::from_waker(Waker::noop());
+    let first = service.call(());
+    let mut second = Box::pin(service.call(()));
+    check("a third call is refused", matches!(block_on(service.call(())), Err(LayerError::Own(Busy))));
+    check("two calls run", running.load(Ordering::SeqCst) == 2);
+    drop(first);
+    check("a call that was dropped before its first poll gave its slot back", slots.try_take().is_some());
+    check("the second call waits", matches!(second.as_mut().poll(&mut context), Poll::Pending));
+    drop(second);
+    let (one, two, three) = (slots.try_take(), slots.try_take(), slots.try_take());
+    check("a call that was dropped while it waited gave its slot back", one.is_some() && two.is_some());
+    check("no slot was made up", three.is_none());
+}
+
+/// Starts, polls and drops calls at random, and compares the service with a count.
+#[partial]
+#[unconfined]
+fn random_calls() {
+    let mut random = Random(0x9e3779b97f4a7c15);
+    let mut context = Context::from_waker(Waker::noop());
+    for limit in 0..5u32 {
+        let probe = Probe::new(2);
+        let running = probe.running.clone();
+        let slots = Arc::new(Slots::new(limit));
+        let service = ConcurrencyLayer { slots: slots.clone() }.layer(probe);
+        let mut calls = Vec::new();
+        let mut is_right = true;
+        for _ in 0..20000 {
+            let before = running.load(Ordering::SeqCst);
+            if random.below(2) == 0 {
+                let mut call = Box::pin(service.call(()));
+                if before == limit as u64 {
+                    is_right = is_right
+                        && matches!(call.as_mut().poll(&mut context), Poll::Ready(Err(LayerError::Own(Busy))));
+                } else {
+                    is_right = is_right && running.load(Ordering::SeqCst) == before + 1;
+                    calls.push(call);
+                }
+            } else if calls.len() > 0 {
+                let place = random.below(calls.len() as u64) as usize;
+                let mut call = calls.swap_remove(place);
+                if random.below(3) > 0 && call.as_mut().poll(&mut context).is_pending() {
+                    calls.push(call);
+                }
+            }
+            is_right = is_right && running.load(Ordering::SeqCst) <= limit as u64;
+        }
+        check("random calls never pass the limit, and get each free slot", is_right);
+        calls.clear();
+        let mut held = Vec::new();
+        while let Some(slot) = slots.try_take() {
+            held.push(slot);
+        }
+        check("all slots are free at the end", held.len() == limit as usize);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn threads() {
+    let slots = Arc::new(Slots::new(3));
+    let inside = Arc::new(AtomicU64::new(0));
+    let most = Arc::new(AtomicU64::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let (slots, inside, most) = (slots.clone(), inside.clone(), most.clone());
+        handles.push(thread::spawn(move || {
+            for _ in 0..50000 {
+                if let Some(slot) = slots.try_take() {
+                    most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    drop(slot);
+                }
+            }
+        }));
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+    check("eight threads never pass the limit", most.load(Ordering::SeqCst) <= 3);
+    let (one, two, three, four) = (slots.try_take(), slots.try_take(), slots.try_take(), slots.try_take());
+    check("the threads gave all back", one.is_some() && two.is_some() && three.is_some() && four.is_none());
+}
+
+#[partial]
+#[unconfined]
+fn bodies() {
+    let service = BodyLimitLayer { limit: 10 }.layer(Sum { secret: 0, most: 10 });
+    let total = |sizes: &[u64], declared: Option<u64>| match block_on(service.call(ask(0, sizes, declared))) {
+        Ok(reply) => Ok(reply.total),
+        Err(LayerError::Own(TooLarge)) => Err(true),
+        Err(LayerError::Inner(())) => Err(false),
+    };
+    check("a body at the limit goes through", total(&[4, 6], None) == Ok(10));
+    check("an empty body goes through", total(&[], Some(0)) == Ok(0));
+    check("a body over the limit fails while it is read", total(&[4, 7], None) == Err(false));
+    check("a body that says it is over the limit is refused", total(&[4, 7], Some(11)) == Err(true));
+    check("a body that says too little is still counted", total(&[4, 7], Some(3)) == Err(false));
+
+    let probe = Probe::new(0);
+    let calls = probe.calls.clone();
+    let service = BodyLimitLayer { limit: 10 }.layer(probe);
+    drop(block_on(service.call(ask(0, &[11], Some(11)))));
+    check("a body that is refused doesn't reach the service", calls.load(Ordering::SeqCst) == 0);
+
+    let mut random = Random(77);
+    let mut context = Context::from_waker(Waker::noop());
+    let mut is_right = true;
+    for _ in 0..5000 {
+        let mut sizes = Vec::new();
+        for _ in 0..random.below(8) {
+            sizes.push(random.below(9));
+        }
+        let limit = random.below(40);
+        let mut body = Limited::new(ask(0, &sizes, None).body, limit);
+        let mut left = limit;
+        for size in sizes.iter() {
+            let got = body.poll_chunk(&mut context);
+            if *size <= left {
+                left -= *size;
+                is_right = is_right && matches!(got, Poll::Ready(Some(Ok(chunk))) if chunk.len() as u64 == *size);
+            } else {
+                is_right = is_right && matches!(got, Poll::Ready(Some(Err(LayerError::Own(TooLarge)))));
+                is_right = is_right
+                    && matches!(body.poll_chunk(&mut context), Poll::Ready(Some(Err(LayerError::Own(TooLarge)))));
+                break;
+            }
+        }
+    }
+    check("random bodies give each chunk that fits, and an error from the first that doesn't", is_right);
+}
+
+/// Replies with the ID that the request has.
+#[derive(Drop)]
+struct Echo;
+
+impl Service<Ask<Chunks>> for Echo {
+    type Response = Reply;
+    type Error = ();
+
+    ghost accepts = { λ _ _. ⊤ };
+    ghost answers = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn call(&self, request: Ask<Chunks>) -> impl Future<Output = Result<Reply, ()>> + Drop + Send {
+        future::ready(Ok(Reply { status: 200, total: request.head.id.unwrap_or(0), id: None, server: Some(1) }))
+    }
+}
+
+#[partial]
+#[unconfined]
+fn headers() {
+    let service = RequestIdLayer { name: Name::Trace, ids: Counter { next: AtomicU64::new(1) } }.layer(Echo);
+    let mut is_right = true;
+    for number in 1..1000u64 {
+        let reply = block_on(service.call(ask(0, &[], None))).unwrap();
+        is_right = is_right && reply.id == Some(number) && reply.total == number;
+    }
+    check("each request gets the next ID, and so does its reply", is_right);
+    let mut named = ask(0, &[], None);
+    named.head.id = Some(99999);
+    let reply = block_on(service.call(named)).unwrap();
+    check("a request keeps the ID it has", reply.id == Some(99999) && reply.total == 99999);
+    let service = SetHeaderLayer { name: Name::Server, value: 5 }.layer(Echo);
+    let reply = block_on(service.call(ask(0, &[], None))).unwrap();
+    check("a header replaces the one before", reply.server == Some(5) && reply.id.is_none());
+}
+
+#[derive(Drop)]
+struct Lines {
+    lines: Arc<Mutex<Vec<&'static str>>>,
+}
+
+struct Line {
+    lines: Arc<Mutex<Vec<&'static str>>>,
+    is_done: bool,
+}
+
+#[partial]
+#[unconfined]
+fn write(lines: &Mutex<Vec<&'static str>>, line: &'static str) {
+    lines.lock().push(line);
+}
+
+impl Drop for Line {
+    #[partial]
+    #[unconfined]
+    fn drop(&mut self) {
+        if !self.is_done {
+            write(&self.lines, "canceled");
+        }
+    }
+}
+
+impl<Request> Log<Request> for Lines {
+    type Span = Line;
+
+    ghost began = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn begin(&self, _request: &Request) -> Line {
+        write(&self.lines, "began");
+        Line { lines: self.lines.clone(), is_done: false }
+    }
+}
+
+impl<Response, Error> Span<Result<Response, Error>> for Line {
+    ghost ended = { λ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn end(mut self, outcome: &Result<Response, Error>) {
+        self.is_done = true;
+        write(&self.lines, if outcome.is_ok() { "ok" } else { "error" });
+    }
+}
+
+#[partial]
+#[unconfined]
+fn logs() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let layer = || LoggingLayer { log: Lines { lines: lines.clone() } };
+    drop(block_on(layer().layer(Probe::new(3)).call(())));
+    let refusing = Stack { inner: AuthorizeLayer { check: Token { secret: 7 } }, outer: layer() }.layer(Probe::new(0));
+    drop(block_on(refusing.call(ask(8, &[], None))));
+    drop(layer().layer(Probe::new(3)).call(()));
+    let got = lines.lock().clone();
+    let wanted = ["began", "ok", "began", "error", "began", "canceled"];
+    check("the log hears how each call began and ended", got.as_slice() == &wanted[..]);
+}
+
+/// All layers around one handler. Each way out of it has both headers.
+#[partial]
+#[unconfined]
+fn stack() {
+    let slots = Arc::new(Slots::new(1));
+    let guards = Stack {
+        inner: Stack {
+            inner: TimeoutLayer { clock: Polls, limit: Duration::from_secs(5) },
+            outer: ConcurrencyLayer { slots: slots.clone() },
+        },
+        outer: Stack { inner: BodyLimitLayer { limit: 10 }, outer: AuthorizeLayer { check: Token { secret: 7 } } },
+    };
+    let ids = RequestIdLayer { name: Name::Trace, ids: Counter { next: AtomicU64::new(1) } };
+    let outside = Stack { inner: ids, outer: SetHeaderLayer { name: Name::Server, value: 5 } };
+    let service = Stack { inner: Stack { inner: guards, outer: RecoveringLayer { by: Statuses } }, outer: outside }
+        .layer(Sum { secret: 7, most: 10 });
+    let get = |ask: Ask<Chunks>| {
+        let Ok(reply) = block_on(service.call(ask));
+        check("every reply has both headers", reply.server == Some(5) && reply.id.is_some());
+        (reply.status, reply.total)
+    };
+    check("a good request gets its reply", get(ask(7, &[1, 2], None)) == (200, 3));
+    check("a wrong token gets 401", get(ask(1, &[1], None)) == (401, 0));
+    check("a large body gets 413", get(ask(7, &[11], Some(11))) == (413, 0));
+    check("a body that turns out too large gets 500", get(ask(7, &[11], None)) == (500, 0));
+    let slot = slots.try_take();
+    check("a full service gets 503", get(ask(7, &[1], None)) == (503, 0));
+    drop(slot);
+    check("a slot that is free again is used", get(ask(7, &[1], None)) == (200, 1));
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    authorization();
+    timeouts();
+    slots_and_cancels();
+    random_calls();
+    threads();
+    bodies();
+    headers();
+    logs();
+    stack();
+}

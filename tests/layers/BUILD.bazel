@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# It tries each layer, and exits with 1 if a check fails.
+rattle_binary(
+    name = "layers",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//examples/toy",
+        "//service:rattle_service",
+        "@rattle//library/std",
+    ],
+)
+
+sh_test(
+    name = "layers_test",
+    timeout = "short",
+    srcs = ["//tests:run.sh"],
+    args = ["$(rootpath :layers)"],
+    data = [":layers"],
+)
