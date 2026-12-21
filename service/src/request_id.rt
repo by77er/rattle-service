@@ -1,0 +1,116 @@
+//! Names each request, and its response after it.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use IsNamed, WithHeader };
+
+use crate::layer::Layer;
+use crate::parts::{Headers, Ids};
+use crate::service::Service;
+use crate::then::{Step, Then};
+use std::future::Future;
+
+#[derive(Drop)]
+pub struct RequestIdLayer<Name, I> {
+    pub name: Name,
+    pub ids: I,
+}
+
+impl<S, Name, I> Layer<S> for RequestIdLayer<Name, I> {
+    type Service = RequestId<S, Name, I>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; name = self.name; ids = self.ids } };
+
+    fn layer(self, inner: S) -> RequestId<S, Name, I> {
+        let RequestIdLayer { name, ids } = self;
+        RequestId { inner, name, ids }
+    }
+}
+
+/// The header `name` holds the request's ID. A request that has one keeps it, so put this behind something that
+/// removes the header if whoever sent the request isn't trusted to choose it. The response gets the same ID.
+#[derive(Drop)]
+pub struct RequestId<S, Name, I> {
+    pub inner: S,
+    pub name: Name,
+    pub ids: I,
+}
+
+/// As `Setting`, but it owns the value.
+struct Naming<'a, Name, Value> {
+    name: &'a Name,
+    value: Value,
+}
+
+impl<Name, Value: Drop> Drop for Naming<'_, Name, Value> {
+    fn drop(&mut self);
+}
+
+impl<Response: Drop, Error: Drop, Name, Value: Drop> Step<Result<Response, Error>> for Naming<'_, Name, Value>
+where
+    Response: Headers<Name = Name, Value = Value>,
+{
+    type Output = Result<Response, Error>;
+
+    ghost gives = {
+        λ self before after.
+            WithHeader Response-Headers.header Response-Headers.keeps self.name.now self.value before after
+    };
+
+    fn step(self, before: Result<Response, Error>) -> Result<Response, Error> {
+        match before {
+            Ok(mut response) => {
+                response.set_header(self.name, &self.value);
+                Ok(response)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<Request, S, Name: Sync, Value: Drop + Send, I> Service<Request> for RequestId<S, Name, I>
+where
+    Request: Headers<Name = Name, Value = Value>,
+    S: Service<Request>,
+    S::Response: Headers<Name = Name, Value = Value>,
+    I: Ids<Id = Value>,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+
+    ghost accepts = {
+        λ self request.
+            (id : Value) (named : Request)
+            → IsNamed Request-Headers.header Request-Headers.keeps self.name (I-Ids.gave self.ids) id request named
+            → S-Service.accepts self.inner named
+    };
+    ghost answers = {
+        λ self request result.
+            (id : Value) × (named : Request) × (before : _)
+            × IsNamed Request-Headers.header Request-Headers.keeps self.name (I-Ids.gave self.ids) id request named
+            × S-Service.answers self.inner named before
+            × WithHeader S-Response-Headers.header S-Response-Headers.keeps self.name id before result
+    };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {
+        let (id, named) = name_request(&self.name, &self.ids, request);
+        Then::new(self.inner.call(named), Naming { name: &self.name, value: id })
+    }
+}
+
+/// Gives the request's ID, and the request with that ID.
+fn name_request<Request, Name, Value: Drop, I>(name: &Name, ids: &I, mut request: Request) -> (Value, Request)
+where
+    Request: Headers<Name = Name, Value = Value>,
+    I: Ids<Id = Value>,
+    ensures {
+        IsNamed Request-Headers.header Request-Headers.keeps name.now (I-Ids.gave ids.now) result.0 request result.1
+    }
+{
+    match request.header(name) {
+        Some(id) => (id, request),
+        None => {
+            let id = ids.next_id();
+            request.set_header(name, &id);
+            (id, request)
+        }
+    }
+}

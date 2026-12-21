@@ -1,0 +1,69 @@
+//! Tells a log of each call, and changes nothing.
+
+use crate::layer::Layer;
+use crate::parts::{Log, Span};
+use crate::service::Service;
+use crate::then::{Step, Then};
+use std::future::Future;
+
+#[derive(Drop)]
+pub struct LoggingLayer<L> {
+    pub log: L,
+}
+
+impl<S, L> Layer<S> for LoggingLayer<L> {
+    type Service = Logging<S, L>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; log = self.log } };
+
+    fn layer(self, inner: S) -> Logging<S, L> {
+        let LoggingLayer { log } = self;
+        Logging { inner, log }
+    }
+}
+
+/// The log hears of each request before the inner service gets it, and then of that call's own result.
+#[derive(Drop)]
+pub struct Logging<S, L> {
+    pub inner: S,
+    pub log: L,
+}
+
+#[derive(Drop)]
+struct Ending<P> {
+    span: P,
+}
+
+impl<Outcome, P: Span<Outcome>> Step<Outcome> for Ending<P> {
+    type Output = Outcome;
+
+    ghost gives = { λ self before after. P-Span.ended self.span before × (after ≡ before) };
+
+    fn step(self, before: Outcome) -> Outcome {
+        let Ending { span } = self;
+        span.end(&before);
+        before
+    }
+}
+
+impl<Request, S, L> Service<Request> for Logging<S, L>
+where
+    S: Service<Request>,
+    L: Log<Request>,
+    L::Span: Span<Result<S::Response, S::Error>>,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+
+    ghost accepts = { λ self request. S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            S-Service.answers self.inner request result
+            × (span : _) × L-Log.began self.log request span × L-Span-Span.ended span result
+    };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {
+        let span = self.log.begin(&request);
+        Then::new(self.inner.call(request), Ending { span })
+    }
+}

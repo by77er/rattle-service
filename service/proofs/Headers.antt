@@ -1,10 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Headers ⦃this_target : ThisTarget⦄ where
-from Rattle.rattle_service.crate.needs use set_header-impl-Service-Request-for-SetHeader-S-Name-Value-call-returns-goal
-from Rattle.rattle_service.crate.proofs.Moves use step_ends, step_starts
-from Rattle.rattle_service.specs.Outcomes use WithHeader
-from Rattle.rattle_service.types use set_header-Setting as Setting
-from RattleGenerated.Prelude use Result
+from Rattle.rattle_service.crate.needs use
+    request_id-impl-Service-Request-for-RequestId-S-Name-I-call-needs,
+    set_header-impl-Service-Request-for-SetHeader-S-Name-Value-call-returns-goal
+from Rattle.rattle_service.crate.proofs.Moves use back, step_ends, step_starts
+from Rattle.rattle_service.specs.Outcomes use IsNamed, WithHeader
+from Rattle.rattle_service.types use request_id-Naming as Naming, set_header-Setting as Setting
+from RattleGenerated.Prelude use Result, inl, inr, ◌≡◌
 
 pub set_header-impl-Service-Request-for-SetHeader-S-Name-Value-call-returns {𝓁} :
     set_header-impl-Service-Request-for-SetHeader-S-Name-Value-call-returns-goal {𝓁}
@@ -12,10 +14,31 @@ set_header-impl-Service-Request-for-SetHeader-S-Name-Value-call-returns generics
   let (same, has) = known.new.ensures.value in
   let Outcome = Result generics.S-Response.Value generics.S-Error.Value in
   let gives = λ (step : Setting generics.Name.Value generics.Value.Value) (before after : Outcome).
-      WithHeader generics.S-Response-Headers.header step.name.now step.value.now before after in
+      WithHeader generics.S-Response-Headers.header generics.S-Response-Headers.keeps step.name.now step.value.now before after in
   record {
     starts = step_starts generics.S-call-result-Future.reaches gives same has known.call.ensures.starts;
     answers = λ last _. step_ends generics.S-call-result-Future.reaches gives same has
         (generics.S-Service.answers known.args.self.now.inner known.args.request)
         last.future last.step known.call.ensures.answers;
   }
+
+pub request_id-impl-Service-Request-for-RequestId-S-Name-I-call {𝓁} : (generics : _)
+    → request_id-impl-Service-Request-for-RequestId-S-Name-I-call-needs {𝓁} generics
+request_id-impl-Service-Request-for-RequestId-S-Name-I-call generics = record {
+  call-requires = λ known. known.requires _ _ known.name_request-id.ensures.value;
+  returns = λ known.
+    let (same, has) = known.new.ensures.value in
+    let (id, named) = known.name_request-id.result in
+    let Outcome = Result generics.S-Response.Value generics.S-Error.Value in
+    let gives = λ (step : Naming generics.Name.Value generics.Value.Value) (before after : Outcome).
+        WithHeader generics.S-Response-Headers.header generics.S-Response-Headers.keeps step.name.now step.value before after in
+    record {
+      starts = step_starts generics.S-call-result-Future.reaches gives same has known.call.ensures.starts;
+      answers = λ last _ reached.
+        let (before, answered, marked) =
+            step_ends generics.S-call-result-Future.reaches gives same has
+              (generics.S-Service.answers known.args.self.now.inner named)
+              last.future last.step known.call.ensures.answers reached in
+        (id, named, before, known.name_request-id.ensures.value, answered, marked);
+    };
+}

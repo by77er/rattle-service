@@ -33,10 +33,11 @@ pub struct SetHeader<S, Name, Value> {
     pub value: Value,
 }
 
+/// The last step of a call: it sets the header of a response.
 #[derive_where(Drop)]
-struct Setting<'a, Name, Value> {
-    name: &'a Name,
-    value: &'a Value,
+pub(crate) struct Setting<'a, Name, Value> {
+    pub(crate) name: &'a Name,
+    pub(crate) value: &'a Value,
 }
 
 impl<Response: Drop, Error: Drop, Name, Value> Step<Result<Response, Error>> for Setting<'_, Name, Value>
@@ -46,7 +47,8 @@ where
     type Output = Result<Response, Error>;
 
     ghost gives = {
-        λ self before after. WithHeader Response-Headers.header self.name.now self.value.now before after
+        λ self before after.
+            WithHeader Response-Headers.header Response-Headers.keeps self.name.now self.value.now before after
     };
 
     fn step(self, before: Result<Response, Error>) -> Result<Response, Error> {
@@ -72,7 +74,7 @@ where
     ghost answers = {
         λ self request result.
             (before : _) × S-Service.answers self.inner request before
-            × WithHeader S-Response-Headers.header self.name self.value before result
+            × WithHeader S-Response-Headers.header S-Response-Headers.keeps self.name self.value before result
     };
 
     fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {

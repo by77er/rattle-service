@@ -1,0 +1,74 @@
+//! Turns every error into a response.
+
+ghost { from Rattle.rattle_service.specs.Outcomes use Recovered };
+
+use crate::layer::Layer;
+use crate::parts::Recover;
+use crate::service::Service;
+use crate::then::{Step, Then};
+use std::convert::Infallible;
+use std::future::Future;
+
+#[derive(Drop)]
+pub struct RecoveringLayer<C> {
+    pub by: C,
+}
+
+impl<S, C> Layer<S> for RecoveringLayer<C> {
+    type Service = Recovering<S, C>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; by = self.by } };
+
+    fn layer(self, inner: S) -> Recovering<S, C> {
+        let RecoveringLayer { by } = self;
+        Recovering { inner, by }
+    }
+}
+
+/// Each call ends with a response, so a layer around this one that works on responses sees every result.
+#[derive(Drop)]
+pub struct Recovering<S, C> {
+    pub inner: S,
+    pub by: C,
+}
+
+#[derive_where(Drop)]
+struct Mending<'a, C> {
+    by: &'a C,
+}
+
+impl<Response: Drop, Error: Drop, C> Step<Result<Response, Error>> for Mending<'_, C>
+where
+    C: Recover<Error, Response = Response>,
+{
+    type Output = Result<Response, Infallible>;
+
+    ghost gives = { λ self before after. Recovered (C-Recover.gives self.by.now) before after };
+
+    fn step(self, before: Result<Response, Error>) -> Result<Response, Infallible> {
+        match before {
+            Ok(response) => Ok(response),
+            Err(error) => Ok(self.by.recover(error)),
+        }
+    }
+}
+
+impl<Request, S, C> Service<Request> for Recovering<S, C>
+where
+    S: Service<Request>,
+    C: Recover<S::Error, Response = S::Response> + Sync,
+{
+    type Response = S::Response;
+    type Error = Infallible;
+
+    ghost accepts = { λ self request. S-Service.accepts self.inner request };
+    ghost answers = {
+        λ self request result.
+            (before : _) × S-Service.answers self.inner request before
+            × Recovered (C-Recover.gives self.by) before result
+    };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, Infallible>> + Drop + Send {
+        Then::new(self.inner.call(request), Mending { by: &self.by })
+    }
+}

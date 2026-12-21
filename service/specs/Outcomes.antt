@@ -1,15 +1,27 @@
 -- What a layer does to a result, whatever its response type is.
 from Rattle.rattle_service.specs.Futures use passed
-from RattleGenerated.Prelude use Err, Ok, Option, Result, Some, ◌⊎◌, ◌≡◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ◌⊎◌, ◌≡◌
 
--- The response has the header, and is otherwise the same as before. An error stays as it was.
-abbrev pub WithHeader : {Response Error Name Value : Type 0} (header : Response → Name → Option Value)
-    (name : Name) (value : Value) (before after : Result Response Error) → Type 0
-WithHeader header name value (Ok before) (Ok after) =
-    (header after name ≡ Some value)
-    × ((other : _) → (other ≡ name → ⊥) → header after other ≡ header before other)
-WithHeader _ _ _ (Err before) (Err after) = after ≡ before
-WithHeader _ _ _ _ _ = ⊥
+mod _ {Message Name Value : Type 0} (header : Message → Name → Option Value) (keeps : (old new : Message) → Type 0)
+    (name : Name) where
+  -- It has this header, and is otherwise as before.
+  abbrev pub IsMarked : (value : Value) (before after : Message) → Type 0
+  IsMarked value before after =
+      (header after name ≡ Some value)
+      × ((other : Name) → (other ≡ name → ⊥) → header after other ≡ header before other)
+      × keeps before after
+
+  -- The response has the header, and an error is as before.
+  abbrev pub WithHeader : {Error : Type 0} (value : Value) (before after : Result Message Error) → Type 0
+  WithHeader value (Ok before) (Ok after) = IsMarked value before after
+  WithHeader _ (Err before) (Err after) = after ≡ before
+  WithHeader _ _ _ = ⊥
+
+  -- A message that has an ID keeps it. Any other gets a new one.
+  abbrev pub IsNamed : (gave : Value → Type 0) (id : Value) (before after : Message) → Type 0
+  IsNamed gave id before after =
+      (header before name ≡ Some id) × (after ≡ before)
+      ⊎ (header before name ≡ None) × gave id × IsMarked id before after
 
 -- The service inside gave a result, and the layer passed it on.
 abbrev pub PassedOn : {Response Error Outer : Type 0} (inner : Error → Outer)
@@ -22,3 +34,9 @@ abbrev pub Guarded : {Response Error Outer : Type 0} (inner : Error → Outer) (
     (inside : Result Response Error → Type 0) (refusal : Outer) (after : Result Response Outer) → Type 0
 Guarded inner allowed inside refusal after =
     allowed × PassedOn inner inside after ⊎ (allowed → ⊥) × (after ≡ Err refusal)
+
+-- Every result is a response: the one from inside, or one that was made of its error.
+abbrev pub Recovered : {Response Error Never : Type 0} (gives : Error → Response → Type 0)
+    (before : Result Response Error) (after : Result Response Never) → Type 0
+Recovered _ (Ok response) after = after ≡ Ok response
+Recovered {Response} gives (Err error) after = (response : Response) × gives error response × (after ≡ Ok response)

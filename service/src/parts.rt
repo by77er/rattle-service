@@ -12,6 +12,9 @@ pub trait Headers {
 
     ghost header: { Self → Self-Name → Option Self-Value };
 
+    /// What a change of headers leaves as it was, such as that the bodies of the old and the new message are equal.
+    ghost keeps: { (old new : Self) → Type 0 };
+
     fn header(&self, name: &Self::Name) -> Option<Self::Value>
         ensures { result ≡ header self.now name.now };
 
@@ -20,7 +23,8 @@ pub trait Headers {
         ensures set { header self.new name.now ≡ Some value.now }
         ensures others {
             (other : Self-Name) → (other ≡ name.now → ⊥) → header self.new other ≡ header self.old other
-        };
+        }
+        ensures rest { keeps self.old self.new };
 }
 
 /// Decides whether a request may go on.
@@ -55,18 +59,22 @@ pub trait Ids {
         ensures { gave self.now result };
 }
 
-/// Hears when a call begins and how it ends. A span that is dropped before `end` belongs to a call that was canceled.
-pub trait Log<Request, Response, Error> {
+/// Hears when a call begins.
+pub trait Log<Request> {
     type Span: Drop + Send;
 
     ghost began: { Self → Request → Self-Span → Type 0 };
-    ghost ended: { Self → Self-Span → Result Response Error → Type 0 };
 
     fn begin(&self, request: &Request) -> Self::Span
         ensures { began self.now request.now result };
+}
 
-    fn end(&self, span: Self::Span, outcome: &Result<Response, Error>)
-        ensures { ended self.now span outcome.now };
+/// Hears how that call ends. If it is dropped before `end`, the call was canceled.
+pub trait Span<Outcome> {
+    ghost ended: { Self → Outcome → Type 0 };
+
+    fn end(self, outcome: &Outcome)
+        ensures { ended self outcome.now };
 }
 
 /// Makes a response of an error.
