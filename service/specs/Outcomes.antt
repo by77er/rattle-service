@@ -1,4 +1,5 @@
 -- What a layer does to a result, whatever its response type is.
+from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.rattle_service.specs.Futures use passed
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ◌⊎◌, ◌≡◌
 
@@ -40,3 +41,8 @@ abbrev pub Recovered : {Response Error Never : Type 0} (gives : Error → Respon
     (before : Result Response Error) (after : Result Response Never) → Type 0
 Recovered _ (Ok response) after = after ≡ Ok response
 Recovered {Response} gives (Err error) after = (response : Response) × gives error response × (after ≡ Ok response)
+
+-- A body that says how large it is says that it fits. One that doesn't is only counted as it is read.
+abbrev pub Fits : (limit : ℕ) (declared : Option ℕ) → Type 0
+Fits limit (Some size) = size ≤ limit
+Fits _ None = Unit {0}

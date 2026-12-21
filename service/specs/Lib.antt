@@ -1,4 +1,5 @@
 pub mod Futures
 pub mod Outcomes
+pub mod Reading
 pub mod Shares
 pub mod Slots

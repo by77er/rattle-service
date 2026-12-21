@@ -1,0 +1,48 @@
+-- Reading a body through a limit.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Pending, Poll, Ready, Result, Some
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+-- What a read gives: nothing yet, the end, an error, or a chunk.
+abbrev pub Read : (Chunk Error : Type 0) → Type 0
+Read Chunk Error = Poll (Option (Result Chunk Error))
+
+-- How much room is left, and whether a chunk has been refused.
+pub record Room : Type 0 where
+  pub left : ℕ
+  pub is_over : Bool
+
+abbrev pub room : ℕ → Bool → Room
+room left is_over = record { left = left; is_over = is_over }
+
+mod _ {Chunk Error Outer : Type 0} (size : Chunk → ℕ) (inner : Error → Outer) (refusal : Outer) where
+  -- One read through the limit: what the body gave, and so what is left and what the reader gets.
+  abbrev pub read : ℕ → Bool → Read Chunk Error → Room × Read Chunk Outer
+  read left true _ = (room left true, Ready (Some (Err refusal)))
+  read left false Pending = (room left false, Pending)
+  read left false (Ready None) = (room left false, Ready None)
+  read left false (Ready (Some (Err error))) = (room left false, Ready (Some (Err (inner error))))
+  read left false (Ready (Some (Ok chunk))) =
+      cond (leb (size chunk) left)
+        (room (left - size chunk) false, Ready (Some (Ok chunk)))
+        (room left true, Ready (Some (Err refusal)))
+
+  -- Many reads, one after the other.
+  unfoldable pub reads : ℕ → Bool → List (Read Chunk Error) → Room × List (Read Chunk Outer)
+  reads left is_over [] = (room left is_over, [])
+  reads left is_over (first ∷ rest) =
+      let (now, got) = read left is_over first in
+      let (last, others) = reads now.left now.is_over rest in
+      (last, got ∷ others)
+
+-- The chunks among what reads gave, and their size together.
+unfoldable pub chunks : {Chunk Error : Type 0} → List (Read Chunk Error) → List Chunk
+chunks [] = []
+chunks (Ready (Some (Ok chunk)) ∷ rest) = chunk ∷ chunks rest
+chunks (_ ∷ rest) = chunks rest
+
+unfoldable pub total : {Chunk : Type 0} (size : Chunk → ℕ) → List Chunk → ℕ
+total _ [] = 0
+total size (first ∷ rest) = size first + total size rest

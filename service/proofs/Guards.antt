@@ -3,15 +3,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod Guards ⦃this_target : ThisTarget⦄ where
 from Rattle.rattle_service.crate.needs use
     authorize-impl-Service-Request-for-Authorize-S-C-call-returns-goal,
+    body_limit-impl-Service-Request-for-BodyLimit-S-call-returns-goal,
     concurrency-impl-Service-Request-for-Concurrency-S-call-returns-goal,
     timeout-impl-Service-Request-for-Timeout-S-C-call-returns-goal
 from Rattle.rattle_service.crate.proofs.Gates use open_ends, opens, shut_ends, shuts
 from Rattle.rattle_service.crate.proofs.Moves use back, through_ends
 from Rattle.rattle_service.specs.Futures use Through
-from Rattle.rattle_service.types use Inner, holding-Holding as Holding, slots-Slot as Slot
+from Rattle.rattle_service.specs.Outcomes use Fits
+from Rattle.rattle_service.types use Inner, holding-Holding as Holding, limited-Limited as Limited, slots-Slot as Slot
 from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden
 from RattleGenerated.Prelude use Pending, Poll, Ready, Result, inl, inr, ◌≡◌
-from std.Path use refl, subst
+from std.Bool use false
+from std.Path use ap, refl, subst, sym, ◌∙◌
 
 pub authorize-impl-Service-Request-for-Authorize-S-C-call-returns {𝓁} :
     authorize-impl-Service-Request-for-Authorize-S-C-call-returns-goal {𝓁}
@@ -74,3 +77,38 @@ timeout-impl-Service-Request-for-Timeout-S-C-call-returns generics known =
       | inr (_, ticked, _, is) ↦ inr
           (known.sleep.ensures.sleeps last.clock _ (subst (λ it. clocks it last.clock _) clock ticked), is) ];
   }
+
+pub body_limit-impl-Service-Request-for-BodyLimit-S-call-returns {𝓁} :
+    body_limit-impl-Service-Request-for-BodyLimit-S-call-returns-goal {𝓁}
+body_limit-impl-Service-Request-for-BodyLimit-S-call-returns generics known =
+  let reaches = generics.S-call-result-Future.reaches in
+  let gate = known.if-fits.value in
+  let limit = known.args.self.now.limit in
+  let joins = generics.Request-HasBody.joins in
+  let its_head = generics.Request-HasBody.head_of known.args.request in
+  let its_body = generics.Request-HasBody.body_of known.args.request in
+  let limits : generics.Request-Body.Value → Limited generics.Request-Body.Value =
+    λ body. record { body = body; left = limit; is_over = false } in
+  let (head, body) = known.split-head.ensures.value in
+  let declared = known.declared_size.ensures.value ∙ ap generics.Request-Body-Body.declared body in
+  elim known.if-fits.branch [
+      inl way ↦ record {
+        starts = opens reaches gate way.value-is way.call.ensures.starts;
+        answers = λ last output reached. inl (subst (Fits limit) declared (known.fits.ensures.yes way.if-fits.is),
+          open_ends reaches
+            (λ before. (limited : generics.Request-Limited.Value) × joins its_head (limits its_body) limited
+              × generics.S-Service.answers known.args.self.now.inner limited before)
+            gate last way.value-is
+            (λ last middle it. (way.join.result,
+              subst (λ it. joins it (limits its_body) way.join.result) head
+                (subst (λ it. joins known.split-head.result.0 it way.join.result)
+                  (way.new.ensures.value ∙ ap limits body) way.join.ensures.value),
+              way.call.ensures.answers last middle it))
+            reached);
+      }
+    | inr way ↦ record {
+        starts = shuts reaches gate way.value-is;
+        answers = λ last output reached. inr
+          (λ fits. known.fits.ensures.no way.if-fits.is (subst (Fits limit) (sym declared) fits),
+            shut_ends reaches gate last way.value-is reached);
+      } ]

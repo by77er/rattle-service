@@ -1,8 +1,11 @@
 //! What a layer asks of a request, a response, or the world.
 
+ghost { from Rattle.rattle_service.types use limited-Limited as Limited };
 ghost { from Rattle.core.types use time-Duration as Duration };
 
+use crate::limited::Limited;
 use std::future::Future;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 /// Named values, such as a message's headers.
@@ -85,4 +88,43 @@ pub trait Recover<Error> {
 
     fn recover(&self, error: Error) -> Self::Response
         ensures { gives self.now error result };
+}
+
+/// Bytes, or anything else that comes in chunks.
+pub trait Body {
+    type Chunk: Drop;
+    type Error: Drop;
+
+    ghost size: { Self-Chunk → ℕ };
+
+    /// The size of the whole, if it is known before the first chunk.
+    ghost declared: { Self → Option ℕ };
+
+    fn chunk_size(chunk: &Self::Chunk) -> u64
+        ensures { result ≡ size chunk.now };
+
+    fn declared_size(&self) -> Option<u64>
+        ensures { result ≡ declared self.now };
+
+    /// The next chunk, or `None` at the end.
+    fn poll_chunk(&pin mut self, context: &mut Context<'_>) -> Poll<Option<Result<Self::Chunk, Self::Error>>>;
+}
+
+/// A message whose body can be put in a `Limited`.
+pub trait HasBody {
+    type Head;
+    type Body: Body;
+
+    /// The same message around a body with a limit.
+    type Limited;
+
+    ghost head_of: { Self → Self-Head };
+    ghost body_of: { Self → Self-Body };
+    ghost joins: { Self-Head → Limited Self-Body → Self-Limited → Type 0 };
+
+    fn split(self) -> (Self::Head, Self::Body)
+        ensures { (result.0 ≡ head_of self) × (result.1 ≡ body_of self) };
+
+    fn join(head: Self::Head, body: Limited<Self::Body>) -> Self::Limited
+        ensures { joins head body result };
 }

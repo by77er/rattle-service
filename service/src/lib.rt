@@ -2,11 +2,13 @@
 #![targets("x86_64-linux")]
 
 mod authorize;
+mod body_limit;
 mod concurrency;
 mod error;
 mod gate;
 mod holding;
 mod layer;
+mod limited;
 mod logging;
 mod parts;
 mod race;
@@ -20,11 +22,13 @@ mod then;
 mod timeout;
 
 pub use authorize::{Authorize, AuthorizeLayer, Unauthorized};
+pub use body_limit::{BodyLimit, BodyLimitLayer};
 pub use concurrency::{Busy, Concurrency, ConcurrencyLayer};
 pub use error::LayerError;
 pub use layer::{Identity, Layer, Stack};
+pub use limited::{Limited, TooLarge};
 pub use logging::{Logging, LoggingLayer};
-pub use parts::{Check, Clock, Headers, Ids, Log, Recover, Span};
+pub use parts::{Body, Check, Clock, HasBody, Headers, Ids, Log, Recover, Span};
 pub use recover::{Recovering, RecoveringLayer};
 pub use request_id::{RequestId, RequestIdLayer};
 pub use service::Service;

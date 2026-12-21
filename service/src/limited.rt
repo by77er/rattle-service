@@ -1,0 +1,85 @@
+//! A body that gives no more than a limit.
+
+ghost { from Rattle.rattle_service.specs.Reading use read };
+ghost { from Rattle.rattle_service.types use Inner, Own };
+
+use crate::error::LayerError;
+use crate::parts::Body;
+use std::task::{Context, Poll};
+
+/// The body has more than the limit.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLarge;
+
+/// Passes on chunks while they fit. The first that doesn't is dropped, and the reader gets `TooLarge` then and at
+/// every later read. So a body over the limit never seems to have ended well.
+#[derive(Drop)]
+pub struct Limited<B> {
+    pin body: B,
+    left: u64,
+    is_over: bool,
+}
+
+impl<B> Limited<B> {
+    pub fn new(body: B, limit: u64) -> Limited<B>
+        ensures { result ≡ record { body = body; left = limit; is_over = false } }
+    {
+        Limited { body, left: limit, is_over: false }
+    }
+}
+
+impl<B: Body> Limited<B> {
+    /// `got` is what the inner body gave. If that wasn't asked, it stands for anything.
+    pub fn poll_read(
+        &pin mut self,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<B::Chunk, LayerError<TooLarge, B::Error>>>>
+        ensures {
+            (got : _)
+            × (read B-Body.size Inner (Own (record {})) self.old.left self.old.is_over got
+                ≡ (record { left = self.new.left; is_over = self.new.is_over }, result))
+        }
+    {
+        if self.is_over {
+            return Poll::Ready(Some(Err(LayerError::Own(TooLarge))));
+        }
+        match self.body.poll_chunk(context) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(LayerError::Inner(error)))),
+            Poll::Ready(Some(Ok(chunk))) => {
+                let size = B::chunk_size(&chunk);
+                if size <= self.left {
+                    self.left -= size;
+                    Poll::Ready(Some(Ok(chunk)))
+                } else {
+                    self.is_over = true;
+                    Poll::Ready(Some(Err(LayerError::Own(TooLarge))))
+                }
+            }
+        }
+    }
+}
+
+impl<B: Body> Body for Limited<B> {
+    type Chunk = B::Chunk;
+    type Error = LayerError<TooLarge, B::Error>;
+
+    ghost size = { B-Body.size };
+    ghost declared = { λ self. B-Body.declared self.body };
+
+    fn chunk_size(chunk: &B::Chunk) -> u64 {
+        B::chunk_size(chunk)
+    }
+
+    fn declared_size(&self) -> Option<u64> {
+        self.body.declared_size()
+    }
+
+    fn poll_chunk(
+        &pin mut self,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<B::Chunk, LayerError<TooLarge, B::Error>>>> {
+        self.poll_read(context)
+    }
+}
