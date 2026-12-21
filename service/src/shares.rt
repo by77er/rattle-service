@@ -1,6 +1,6 @@
 //! Ghost state that ties a count to the things that it counts. It takes no room and does nothing.
 
-ghost { from Rattle.rattle_service.specs.Shares use composition, holds, is_ledger, lending, settling };
+ghost { from Rattle.rattle_service.specs.Shares use AreShares, IsLedger, amount, booked, composition, holds, is_ledger };
 
 use std::algebra::{Algebra, Element};
 use std::mem;
@@ -15,17 +15,18 @@ unsafe impl Algebra for Shares {
 pub type Share = Element<Shares>;
 
 /// A ledger of no shares.
-pub fn ledger() -> Share
+#[total]
+pub(crate) fn ledger() -> Share
     ensures { is_ledger result 0 }
 {
     Element::new()
 }
 
 /// Adds a share to the ledger, and gives it out.
-pub fn lend(ledger: &mut Share) -> Share
-    ghost count: { ℕ }
-    requires { is_ledger ledger.old count }
-    ensures { is_ledger ledger.new (count + 1) × holds result 1 }
+#[total]
+pub(crate) fn lend(ledger: &mut Share) -> Share
+    requires { IsLedger ledger.old }
+    ensures { is_ledger ledger.new (booked ledger.old + 1) × holds result 1 }
     ensures names { (ledger.new.name ≡ ledger.old.name) × (result.name ≡ ledger.old.name) }
 {
     let (rest, share) = mem::replace(ledger, Element::new()).split();
@@ -34,20 +35,19 @@ pub fn lend(ledger: &mut Share) -> Share
 }
 
 /// Two parts of what was lent, as one.
-pub fn gather(left: Share, right: Share) -> Share
-    ghost amounts: { ℕ × ℕ }
-    requires { holds left amounts.0 × holds right amounts.1 × (left.name ≡ right.name) }
-    ensures { holds result (amounts.0 + amounts.1) × (result.name ≡ left.name) }
+#[total]
+pub(crate) fn gather(left: Share, right: Share) -> Share
+    requires { AreShares left × AreShares right × (left.name ≡ right.name) }
+    ensures { holds result (amount left + amount right) × (result.name ≡ left.name) }
 {
     left.join(right)
 }
 
 /// Takes shares back. It shows that the ledger had counted them.
-pub fn settle(ledger: &mut Share, shares: Share)
-    ghost count: { ℕ }
-    ghost amount: { ℕ }
-    requires { is_ledger ledger.old count × holds shares amount × (shares.name ≡ ledger.old.name) }
-    ensures { is_ledger ledger.new (count - amount) × (amount ≤ count) }
+#[total]
+pub(crate) fn settle(ledger: &mut Share, shares: Share)
+    requires { IsLedger ledger.old × AreShares shares × (shares.name ≡ ledger.old.name) }
+    ensures { is_ledger ledger.new (booked ledger.old - amount shares) × (amount shares ≤ booked ledger.old) }
     ensures names { ledger.new.name ≡ ledger.old.name }
 {
     let (rest, _nothing) = mem::replace(ledger, Element::new()).join(shares).split();

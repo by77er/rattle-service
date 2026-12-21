@@ -1,0 +1,98 @@
+//! A limited number of slots. Whoever holds one gives it back by dropping it.
+
+ghost { from Rattle.rattle_service.specs.Shares use is_ledger };
+ghost { from Rattle.rattle_service.specs.Slots use IsShareOf, Takes };
+
+use crate::shares::{self, Share};
+use std::cell::HasKey;
+use std::sync::KeyedMutex;
+
+/// What is under the lock.
+#[derive(Drop)]
+struct Count {
+    in_use: u32,
+    limit: u32,
+    ledger: Share,
+    ghost within: { in_use ≤ limit },
+    ghost counted: { is_ledger ledger in_use },
+}
+
+/// These never change.
+impl HasKey for Count {
+    ghost Key = { ℕ × ℕ };
+    ghost key = { λ it. (it.ledger.name, it.limit) };
+}
+
+impl Count {
+    #[total]
+    fn take(&mut self) -> Option<Share>
+        ensures same { (self.new.ledger.name ≡ self.old.ledger.name) × (self.new.limit ≡ self.old.limit) }
+        ensures share { IsShareOf self.old.ledger.name 1 result }
+        ensures counts { Takes self.old.limit self.old.in_use self.new.in_use result }
+    {
+        if self.in_use < self.limit {
+            self.in_use += 1;
+            Some(shares::lend(&mut self.ledger))
+        } else {
+            None
+        }
+    }
+
+    #[total]
+    fn give_back(&mut self, share: Share)
+        requires { IsShareOf self.old.ledger.name 1 (Some share) }
+        ensures same { (self.new.ledger.name ≡ self.old.ledger.name) × (self.new.limit ≡ self.old.limit) }
+        ensures counts { self.old.in_use ≡ self.new.in_use + 1 }
+    {
+        shares::settle(&mut self.ledger, share);
+        self.in_use -= 1;
+    }
+}
+
+#[derive(Drop)]
+pub struct Slots {
+    count: KeyedMutex<Count>,
+}
+
+impl Slots {
+    pub fn new(limit: u32) -> Slots
+        ensures { result.count.first.limit ≡ limit }
+    {
+        Slots { count: KeyedMutex::new(Count { in_use: 0, limit, ledger: shares::ledger() }) }
+    }
+
+    /// Takes a slot if one is free. It never waits for one.
+    pub fn try_take(&self) -> Option<Slot<'_>>
+        ensures { (slot : _) → result ≡ Some slot → slot.of ≡ self }
+    {
+        let share = self.count.with(|count|
+            ensures { ((count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit)) × IsShareOf count.old.ledger.name 1 result }
+        {
+            count.take()
+        });
+        match share {
+            Some(share) => Some(Slot { of: self, share: Some(share) }),
+            None => None,
+        }
+    }
+}
+
+/// One slot, which is free again when this is dropped.
+pub struct Slot<'a> {
+    of: &'a Slots,
+    share: Option<Share>,
+    ghost its_share: { IsShareOf of.now.count.first.ledger.name 1 share },
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if let Some(share) = self.share.take() {
+            self.of.count.with(move |count|
+                requires { IsShareOf count.old.ledger.name 1 (Some share) }
+                ensures { (count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit) }
+            {
+                count.give_back(share)
+            });
+        }
+    }
+}

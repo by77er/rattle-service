@@ -1,0 +1,15 @@
+-- How many calls are inside.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Threads.Algebra.Parts use Owned
+from Rattle.rattle_service.specs.Shares use holds
+from RattleGenerated.Prelude use None, Option, Some, ◌≡◌
+
+-- A share of the ledger that has this name, or none.
+abbrev pub IsShareOf : (name amount : ℕ) → Option Owned → Type 0
+IsShareOf name amount (Some share) = holds share amount × (share.name ≡ name)
+IsShareOf _ _ None = Unit {0}
+
+-- Of a call that asks for a slot. It gets one unless all are taken, and the count goes up just then.
+abbrev pub Takes : (limit before after : ℕ) → Option Owned → Type 0
+Takes limit before after (Some _) = (suc before ≡ after)
+Takes limit before after None = (before ≡ limit) × (after ≡ before)

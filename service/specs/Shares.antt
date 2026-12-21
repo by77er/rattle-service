@@ -39,6 +39,19 @@ is_ledger it n = it.part ≡ written (books n 0)
 abbrev pub holds : Owned → ℕ → Type 0
 holds it n = it.part ≡ written (held n)
 
+-- What a ledger counts, and how many shares these are.
+abbrev pub booked : Owned → ℕ
+booked it = elim (read it.part) [ books n _ ↦ n | _ ↦ 0 ]
+
+abbrev pub amount : Owned → ℕ
+amount it = elim (read it.part) [ held n ↦ n | _ ↦ 0 ]
+
+abbrev pub IsLedger : Owned → Type 0
+IsLedger it = is_ledger it (booked it)
+
+abbrev pub AreShares : Owned → Type 0
+AreShares it = holds it (amount it)
+
 -- One more share, or fewer: all those that are beside the ledger are gone.
 abbrev pub lending : Model → Model × Model
 lending m = elim (read m) [ books n _ ↦ (written (books (suc n) 0), written (held 1)) | _ ↦ (number 0, number 0) ]

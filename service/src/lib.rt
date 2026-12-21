@@ -5,6 +5,7 @@ mod layer;
 mod parts;
 mod service;
 mod shares;
+mod slots;
 mod set_header;
 mod then;
 
@@ -12,3 +13,4 @@ pub use layer::{Identity, Layer, Stack};
 pub use parts::Headers;
 pub use service::Service;
 pub use set_header::{SetHeader, SetHeaderLayer};
+pub use slots::{Slot, Slots};
