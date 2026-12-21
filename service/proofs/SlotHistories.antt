@@ -1,0 +1,24 @@
+-- The count over a whole life of the slots. `Count::take` and `Count::give_back` are proved to be its two steps.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.rattle_service.specs.Slots use Event, Runs, gives, given_back, taken, takes
+from RattleGenerated.Prelude use ◌≡◌
+from std.List use List, [], ◌∷◌
+
+-- From a count within the limit, it stays within it, and it is what was taken less what was given back.
+pub runs : (limit before after : ℕ) (events : List Event)
+    → before ≤ limit
+    → Runs limit before events after
+    → (after ≤ limit) × (after + gives events ≡ before + takes events)
+unfolding Runs gives takes
+runs limit before after [] small is = (grind only (small, is), omega (is))
+runs limit before after (taken ∷ rest) small (free, others) =
+  let (within, same) = runs limit (suc before) after rest (omega (free)) others in
+  (within, omega (same))
+runs limit before after (given_back ∷ rest) small (some, others) =
+  let (within, same) = runs limit (before - 1) after rest (omega (small)) others in
+  (within, omega (same, some))
+
+-- No slot leaks: once each that was taken is given back, none is in use.
+pub none_leaks : (limit after : ℕ) (events : List Event)
+    → Runs limit 0 events after → gives events ≡ takes events → after ≡ 0
+none_leaks limit after events ran all = omega ((runs limit 0 after events (omega) ran).1, all)

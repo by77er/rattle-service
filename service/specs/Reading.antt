@@ -1,6 +1,6 @@
 -- Reading a body through a limit.
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
-from RattleGenerated.Prelude use Err, None, Ok, Option, Pending, Poll, Ready, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Pending, Poll, Ready, Result, Some, ◌⊎◌, ◌≡◌
 from native.Bool use leb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -46,3 +46,8 @@ chunks (_ ∷ rest) = chunks rest
 unfoldable pub total : {Chunk : Type 0} (size : Chunk → ℕ) → List Chunk → ℕ
 total _ [] = 0
 total size (first ∷ rest) = size first + total size rest
+
+-- One of the reads gave this.
+unfoldable pub Has : {A : Type 0} → A → List A → Type 0
+Has _ [] = ⊥
+Has it (first ∷ rest) = (first ≡ it) ⊎ Has it rest

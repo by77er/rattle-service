@@ -13,4 +13,5 @@ pub mod Moves
 pub mod Races
 pub mod Reading
 pub mod Shares
+pub mod SlotHistories
 pub mod Then

@@ -1,5 +1,5 @@
 -- How many calls are inside.
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Threads.Algebra.Parts use Owned
 from Rattle.rattle_service.specs.Shares use holds
 from RattleGenerated.Prelude use None, Option, Some, ◌≡◌
@@ -17,7 +17,7 @@ Gathered _ many None = many ≡ 0
 
 -- Of a call that asks for a slot. It gets one unless all are taken, and the count goes up just then.
 abbrev pub Takes : (limit before after : ℕ) → Option Owned → Type 0
-Takes limit before after (Some _) = (suc before ≡ after)
+Takes limit before after (Some _) = (before < limit) × (after ≡ suc before)
 Takes limit before after None = (before ≡ limit) × (after ≡ before)
 
 -- Each of these slots belongs to the counter with that name, and hasn't been given back.
@@ -25,3 +25,23 @@ abbrev pub AreHeld : {T : Type 0} (name_of : T → ℕ) (share_of : T → Option
 AreHeld _ _ _ [] = Unit {0}
 AreHeld name_of share_of name (first ∷ rest) =
     (name_of first ≡ name) × (share_of first ≡ None → ⊥) × AreHeld name_of share_of name rest
+
+-- What may happen to the count, one thing after another.
+pub data Event : Type 0 where
+  taken : Event
+  given_back : Event
+
+unfoldable pub Runs : (limit before : ℕ) → List Event → (after : ℕ) → Type 0
+Runs limit before [] after = after ≡ before
+Runs limit before (taken ∷ rest) after = (before < limit) × Runs limit (suc before) rest after
+Runs limit before (given_back ∷ rest) after = (1 ≤ before) × Runs limit (before - 1) rest after
+
+unfoldable pub takes : List Event → ℕ
+takes [] = 0
+takes (taken ∷ rest) = suc (takes rest)
+takes (given_back ∷ rest) = takes rest
+
+unfoldable pub gives : List Event → ℕ
+gives [] = 0
+gives (taken ∷ rest) = gives rest
+gives (given_back ∷ rest) = suc (gives rest)

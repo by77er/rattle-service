@@ -1,6 +1,6 @@
 -- What a reader of a limited body can count on, over any number of reads.
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
-from Rattle.rattle_service.specs.Reading use Read, Room, chunks, read, reads, room, total
+from Rattle.rattle_service.specs.Reading use Has, Read, Room, chunks, read, reads, room, total
 from RattleGenerated.Prelude use Err, None, Ok, Pending, Ready, Some, ◌⊎◌, ◌≡◌, inl, inr
 from native.Bool use leb
 from std.Bool use Bool, cond, false, true
@@ -51,6 +51,18 @@ mod _ {Chunk Error Outer : Type 0} (size : Chunk → ℕ) (inner : Error → Out
   after_chunk left chunk rest true others is = ap (λ it. chunk ∷ it) (others is)
   after_chunk left _ rest false _ is = grind only (is, stays_over left rest)
 
+  told_after : (left : ℕ) (chunk : Chunk) (rest : List (Read Chunk Error)) (fits : Bool)
+      → ((many (left - size chunk) false rest).0.is_over ≡ true
+        → Has (Ready (Some (Err refusal))) (many (left - size chunk) false rest).1)
+      → let it : Room × Read Chunk Outer = cond fits
+            (room (left - size chunk) false, Ready (Some (Ok chunk)))
+            (room left true, Ready (Some (Err refusal))) in
+        (many it.0.left it.0.is_over rest).0.is_over ≡ true
+      → Has (Ready (Some (Err refusal))) (it.1 ∷ (many it.0.left it.0.is_over rest).1)
+  unfolding Has
+  told_after left chunk rest true others is = inr (others is)
+  told_after left _ rest false _ _ = inl refl
+
   -- As long as none was refused, the reader gets each chunk that the body gave, in order.
   pub whole : (left : ℕ) (gave : List (Read Chunk Error))
       → (many left false gave).0.is_over ≡ false
@@ -63,10 +75,22 @@ mod _ {Chunk Error Outer : Type 0} (size : Chunk → ℕ) (inner : Error → Out
   whole left (Ready (Some (Ok chunk)) ∷ rest) is =
     after_chunk left chunk rest (leb (size chunk) left) (whole (left - size chunk) rest) is
 
+  told : (left : ℕ) (gave : List (Read Chunk Error))
+      → (many left false gave).0.is_over ≡ true → Has (Ready (Some (Err refusal))) (many left false gave).1
+  unfolding reads Has
+  told left [] is = grind only (is)
+  told left (Pending ∷ rest) is = inr (told left rest is)
+  told left (Ready None ∷ rest) is = inr (told left rest is)
+  told left (Ready (Some (Err _)) ∷ rest) is = inr (told left rest is)
+  told left (Ready (Some (Ok chunk)) ∷ rest) is =
+    told_after left chunk rest (leb (size chunk) left) (told (left - size chunk) rest) is
+
   -- So a body that gave more than the limit was cut, and its reader was told so.
   pub cut : (limit : ℕ) (gave : List (Read Chunk Error))
       → limit < total size (chunks gave)
-      → (many limit false gave).0.is_over ≡ true
-  cut limit gave more = decided ((many limit false gave).0.is_over) λ is.
-      let same = ap (total size) (whole limit gave is) in
-      omega (more, same, within limit false gave)
+      → ((many limit false gave).0.is_over ≡ true) × Has (Ready (Some (Err refusal))) (many limit false gave).1
+  cut limit gave more =
+    let is = decided ((many limit false gave).0.is_over) λ is.
+        let same = ap (total size) (whole limit gave is) in
+        omega (more, same, within limit false gave) in
+    (is, told limit gave is)
