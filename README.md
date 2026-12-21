@@ -4,6 +4,9 @@ Services and layers for [Rattle](https://github.com/anthropics/rattle), with pro
 gives a response, some time later. A layer wraps a service in another one. The library knows no protocol and no
 runtime: what a layer needs of a request, a response or the world, it asks for through a small trait.
 
+**This is a research project.** It is unofficial, and not affiliated with or endorsed by Anthropic. It is built on Rattle, a
+research preview with known holes, and isn't meant for production.
+
 ```rust
 let guarded = Stack {
     inner: ConcurrencyLayer { slots: Arc::new(Slots::new(100)) },
@@ -35,7 +38,9 @@ token gets status 401. [VERIFICATION.md](VERIFICATION.md) lists what is proved a
 
 ## Build
 
-It needs Bazel, and Rattle's source in `../ext/rattle/rattle` (see `MODULE.bazel`).
+You need Linux on x86-64 with AVX2, Bazel, and a built checkout of Rattle at commit
+[`3237c1496`](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56), built as its README says, at
+`../ext/rattle/rattle` beside this repository, or named with `--override_module=rattle=/path/to/rattle/rattle`.
 
 ```sh
 bazel build //...                       # checks every proof
@@ -48,3 +53,7 @@ tests/mutations.py                      # breaks the code in many ways; a proof 
 
 The design takes after [Rama](https://github.com/plabayo/rama): a service is one `async` function without a readiness
 step, and layers wrap services. The code is our own.
+
+## Licence
+
+Apache-2.0, as Rattle.
