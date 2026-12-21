@@ -1,7 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.rattle_service.crate.given use shares-ledger-given, shares-lend-given, shares-settle-given
+from Rattle.rattle_service.crate.given use
+    shares-ledger-given, shares-lend-given, shares-settle-given,
+    slots-impl-Slots-give_back_all-given
 from Rattle.rattle_service.specs.Shares use books, lending, settling, written
+from Rattle.rattle_service.specs.Slots use AreHeld, Gathered
+from RattleGenerated.Prelude use length, ◌+◌, ◌≡◌
 from RattleOwnership.Model use number
 
 abbrev pub shares-ledger {𝓁} : shares-ledger-given {𝓁}
@@ -14,4 +18,13 @@ abbrev pub shares-settle {𝓁} : shares-settle-given {𝓁}
 shares-settle = record {
   new-ghosts = λ _. record { part = number 0 };
   split-rest-ghosts = λ _. record { parts = settling };
+}
+
+abbrev pub slots-impl-Slots-give_back_all {𝓁} : slots-impl-Slots-give_back_all-given {𝓁, _}
+slots-impl-Slots-give_back_all = record {
+  loop-slot = λ now.
+    let name = now.args.self.now.count.first.ledger.name in
+    AreHeld (λ it. it.of.now.count.first.ledger.name) (λ it. it.share) name now.slot-iterator
+      × Gathered name now.many now.shares
+      × (now.many + length now.slot-iterator ≡ length now.args.held);
 }

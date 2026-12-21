@@ -1,7 +1,7 @@
 //! A limited number of slots. Whoever holds one gives it back by dropping it.
 
 ghost { from Rattle.rattle_service.specs.Shares use is_ledger };
-ghost { from Rattle.rattle_service.specs.Slots use IsShareOf, Takes };
+ghost { from Rattle.rattle_service.specs.Slots use AreHeld, IsShareOf, Takes };
 
 use crate::shares::{self, Share};
 use std::cell::HasKey;
@@ -39,13 +39,13 @@ impl Count {
     }
 
     #[total]
-    fn give_back(&mut self, share: Share)
-        requires { IsShareOf self.old.ledger.name 1 (Some share) }
+    fn give_back(&mut self, shares: Share, many: usize)
+        requires { IsShareOf self.old.ledger.name many (Some shares) }
         ensures same { (self.new.ledger.name ≡ self.old.ledger.name) × (self.new.limit ≡ self.old.limit) }
-        ensures counts { self.old.in_use ≡ self.new.in_use + 1 }
+        ensures counts { self.old.in_use ≡ self.new.in_use + many }
     {
-        shares::settle(&mut self.ledger, share);
-        self.in_use -= 1;
+        shares::settle(&mut self.ledger, shares);
+        self.in_use -= many as u32;
     }
 }
 
@@ -63,7 +63,7 @@ impl Slots {
 
     /// Takes a slot if one is free. It never waits for one.
     pub fn try_take(&self) -> Option<Slot<'_>>
-        ensures { (slot : _) → result ≡ Some slot → slot.of ≡ self }
+        ensures { (slot : _) → result ≡ Some slot → (slot.of ≡ self) × (slot.share ≡ None → ⊥) }
     {
         let share = self.count.with(|count|
             ensures { ((count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit)) × IsShareOf count.old.ledger.name 1 result }
@@ -73,6 +73,36 @@ impl Slots {
         match share {
             Some(share) => Some(Slot { of: self, share: Some(share) }),
             None => None,
+        }
+    }
+
+    /// Gives back many slots at once. Its contract is the proof that those who hold slots are never more than the
+    /// limit, however they came by them.
+    pub fn give_back_all(&self, held: Vec<Slot<'_>>)
+        requires {
+            AreHeld (λ it. it.of.now.count.first.ledger.name) (λ it. it.share) self.now.count.first.ledger.name held
+        }
+        ensures { length held ≤ self.now.count.first.limit }
+    {
+        let (mut shares, mut many) = (None, 0usize);
+        for mut slot in held {
+            let share = slot.share.take().unwrap();
+            shares = Some(match shares {
+                Some(others) => shares::gather(others, share),
+                None => share,
+            });
+            many += 1;
+        }
+        if let Some(shares) = shares {
+            self.count.with(move |count|
+                requires { IsShareOf count.old.ledger.name many (Some shares) }
+                ensures {
+                    (count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit)
+                    × (many ≤ count.old.limit)
+                }
+            {
+                count.give_back(shares, many)
+            });
         }
     }
 }
@@ -91,7 +121,7 @@ impl Drop for Slot<'_> {
                 requires { IsShareOf count.old.ledger.name 1 (Some share) }
                 ensures { (count.new.ledger.name ≡ count.old.ledger.name) × (count.new.limit ≡ count.old.limit) }
             {
-                count.give_back(share)
+                count.give_back(share, 1)
             });
         }
     }
