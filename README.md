@@ -49,6 +49,14 @@ bazel run //service:rattle_service.dev  # a quick trial of the proofs
 tests/mutations.py                      # breaks the code in many ways; a proof has to refuse each
 ```
 
+## Versioning
+
+Releases follow [semantic versioning](https://semver.org): the version is in `MODULE.bazel`, and each release has a tag
+`vX.Y.Z` and a GitHub release. While the version is 0.x, a minor release (0.1 → 0.2) may break what uses it, and a patch
+release (0.1.0 → 0.1.1) only fixes. The public API is the public items of `@rattle_service//service:rattle_service`, the
+contracts on those items, and the labels of those targets. A contract that asks more of its caller, or promises less, is
+a breaking change. Examples, tests and tools may change in any release.
+
 ## Credits
 
 The design takes after [Rama](https://github.com/plabayo/rama): a service is one `async` function without a readiness
