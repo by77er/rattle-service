@@ -59,6 +59,9 @@ release (0.1.0 → 0.1.1) only fixes. The public API is the public items of `@ra
 contracts on those items, and the labels of those targets. A contract that asks more of its caller, or promises less, is
 a breaking change. Examples, tests and tools may change in any release.
 
+The `rat.toml` files are for [rat](https://github.com/querygraph/rat), a package manager for Rattle. A release changes the
+version there too.
+
 ## Credits
 
 The design takes after [Rama](https://github.com/plabayo/rama): a service is one `async` function without a readiness
