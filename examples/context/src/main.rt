@@ -1,0 +1,99 @@
+//! A worker accepts a job only with its own number and the right tenant.
+
+use rattle_service::{ContextLayer, Layer, LoggingLayer, Log, ProvideContext, Service, Span, Stack, WithContext};
+use std::future::{self, Future};
+use toy::block_on;
+
+#[derive(Drop)]
+struct Job {
+    number: u64,
+    input: u64,
+}
+
+#[derive(Drop)]
+struct Label {
+    tenant: u64,
+    number: u64,
+}
+
+#[derive(Drop)]
+struct Tenant {
+    id: u64,
+}
+
+impl ProvideContext<Job> for Tenant {
+    type Context = Label;
+
+    ghost provides = {
+        λ self job label. (label.tenant ≡ self.id) × (label.number ≡ job.number)
+    };
+
+    fn context(&self, job: &Job) -> Label {
+        Label { tenant: self.id, number: job.number }
+    }
+}
+
+/// A log and a handler both see the same label.
+#[derive(Drop)]
+struct Audit;
+
+#[derive(Drop)]
+struct Entry {
+    number: u64,
+}
+
+impl Log<WithContext<Job, Label>> for Audit {
+    type Span = Entry;
+
+    ghost began = { λ _ pair entry. entry.number ≡ pair.context.number };
+
+    fn begin(&self, pair: &WithContext<Job, Label>) -> Entry {
+        Entry { number: pair.context.number }
+    }
+}
+
+impl Span<Result<u64, ()>> for Entry {
+    ghost ended = { λ _ _. ⊤ };
+
+    fn end(self, _outcome: &Result<u64, ()>) {}
+}
+
+#[derive(Drop)]
+struct Worker {
+    tenant: u64,
+}
+
+impl Service<WithContext<Job, Label>> for Worker {
+    type Response = u64;
+    type Error = ();
+
+    ghost accepts = {
+        λ self pair. (pair.context.tenant ≡ self.tenant) × (pair.context.number ≡ pair.request.number)
+    };
+    ghost answers = { λ _ pair result. result ≡ Ok pair.request.input };
+
+    fn call(&self, pair: WithContext<Job, Label>) -> impl Future<Output = Result<u64, ()>> + Drop + Send {
+        future::ready(Ok(pair.request.input))
+    }
+}
+
+/// The worker gets exactly the context it needs. The caller gets the original input.
+fn run(tenant: u64, job: Job) -> Result<u64, ()>
+    ensures { result ≡ Ok job.input }
+{
+    let layers = Stack {
+        inner: LoggingLayer { log: Audit },
+        outer: ContextLayer { provider: Tenant { id: tenant } },
+    };
+    let service = layers.layer(Worker { tenant });
+    block_on(service.call(job))
+}
+
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    match run(3, Job { number: 7, input: 42 }) {
+        Ok(42) => 0,
+        _ => 1,
+    }
+}

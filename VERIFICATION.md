@@ -33,6 +33,9 @@ request, its proof would fail. That is what "never reaches the inner service" me
 | Dropping a `Slot` takes that step, so that no slot leaks. | **Tested** | `tests/layers` | See below. |
 | Every response has the header with the value. Its other headers and what `keeps` names are as before. An error is as before. | Proved | `set_header.rt`, `Headers.antt` | `Headers::set_header` does what it says. |
 | The inner service gets the request with an ID: its own if it had one, otherwise one from `Ids`. The response gets the same ID. | Proved | `request_id.rt`, `Headers.antt` | The same |
+| The inner service is called with the original request and a context the provider allows for it. Its answer relation holds for that pair and the result. | Proved | `context.rt` | The provider states the relation in `provides`. |
+| An adapted handler takes the original request, and the result satisfies its original answer relation. The future keeps the context across polls. | Proved | `context.rt`, `holding.rt` | |
+| Overlapping calls get their own labels. Success, refusal and cancellation before and after a poll each release the label once. | Tested | `tests/layers/src/context.rt` | The caller drops the future. |
 | Logging changes no request and no result. The log hears of each request, and of that call's own result, with the same span. | Proved | `logging.rt` | |
 | With `Recovering`, every result is a response: the inner one, or one that the hook made of the inner error. | Proved | `recover.rt` | |
 | No arithmetic overflows, and no safe use of the library is undefined behavior. | Proved | everywhere | |
@@ -41,6 +44,7 @@ request, its proof would fail. That is what "never reaches the inner service" me
 
 | Property | Status | Where |
 | --- | --- | --- |
+| For every job and tenant, the logged job reaches the worker only with the worker's tenant and the job's own number. Any result is the original input in `Ok`. | Proved | `run` in `examples/context` |
 | `Stack` makes just what its two layers make, one after the other. | Proved | `layer.rt` |
 | In the example's stack of seven layers around **any** handler: the handler is only ever called with requests that have the right token, and with a body that is limited to the stack's limit. | Proved | `answer` in `examples/stack` |
 | Every reply of that stack has the server header with its value, and an ID, however the call went: refused, too large, busy, timed out, failed or fine. | Proved | the same |
@@ -62,6 +66,8 @@ These follow from the contracts of the layers alone. The proof in `examples/stac
 - **That a call ends.** Nothing here says that a future is ever ready, or that a timeout comes in time. That is up to the
   inner service, the clock and the executor. Nor is it proved that a pending call wakes its task. Each future here polls
   those inside with the caller's own context, and returns `Pending` only if they did.
+- **What the context means.** The provider defines `provides`. Different calls may choose equal values.
+  Installing the value in an executor and propagating it to child tasks are outside this protocol-independent library.
 - **That IDs differ.** `Ids` may state what its IDs are (`gave`). The library doesn't ask for more.
 - **What comes after the response.** A slot is given back when the call's future is gone, so a response whose body is
   still being sent no longer counts. A timeout ends there too.

@@ -1,0 +1,120 @@
+//! Overlapping calls, with a log inside the provider and a handler that knows nothing about context.
+
+use crate::{Probe, ask, check};
+use rattle_service::{
+    AuthorizeLayer, ContextLayer, Layer, LayerError, Log, LoggingLayer, ProvideContext, Service, Span, Stack,
+    Unauthorized, WithContext, WithoutContextLayer,
+};
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::vec::Vec;
+use toy::{Ask, Chunks, Token, block_on};
+
+type Numbers = Arc<Mutex<Vec<u64>>>;
+
+#[derive(Drop)]
+struct Labels {
+    released: Numbers,
+}
+
+struct Label {
+    number: u64,
+    released: Numbers,
+}
+
+impl Drop for Label {
+    #[partial]
+    #[unconfined]
+    fn drop(&mut self) {
+        self.released.lock().push(self.number);
+    }
+}
+
+impl ProvideContext<Ask<Chunks>> for Labels {
+    type Context = Label;
+
+    ghost provides = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn context(&self, request: &Ask<Chunks>) -> Label {
+        Label { number: request.head.id.unwrap(), released: self.released.clone() }
+    }
+}
+
+#[derive(Drop)]
+struct Audit {
+    started: Numbers,
+    finished: Numbers,
+}
+
+#[derive(Drop)]
+struct Entry {
+    number: u64,
+    finished: Numbers,
+}
+
+impl Log<WithContext<Ask<Chunks>, Label>> for Audit {
+    type Span = Entry;
+
+    ghost began = { λ _ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn begin(&self, pair: &WithContext<Ask<Chunks>, Label>) -> Entry {
+        let number = pair.context.number;
+        check("the context belongs to this request", pair.request.head.id == Some(number));
+        self.started.lock().push(number);
+        Entry { number, finished: self.finished.clone() }
+    }
+}
+
+impl<Outcome> Span<Outcome> for Entry {
+    ghost ended = { λ _ _. ⊤ };
+
+    #[partial]
+    #[unconfined]
+    fn end(self, _outcome: &Outcome) {
+        self.finished.lock().push(self.number);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn job(number: u64, token: u32) -> Ask<Chunks> {
+    let mut request = ask(token, &[], None);
+    request.head.id = Some(number);
+    request
+}
+
+#[partial]
+#[unconfined]
+pub(crate) fn calls() {
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let finished = Arc::new(Mutex::new(Vec::new()));
+    let released = Arc::new(Mutex::new(Vec::new()));
+    let audit = Audit { started: started.clone(), finished: finished.clone() };
+    let layers = Stack {
+        outer: ContextLayer { provider: Labels { released: released.clone() } },
+        inner: Stack { outer: LoggingLayer { log: audit }, inner: WithoutContextLayer },
+    };
+    let authorized = AuthorizeLayer { check: Token { secret: 7 } }.layer(Probe::new(2));
+    let service = layers.layer(authorized);
+
+    let mut first = Box::pin(service.call(job(1, 7)));
+    let mut context = Context::from_waker(Waker::noop());
+    check("the first job waits", matches!(first.as_mut().poll(&mut context), Poll::Pending));
+
+    let reply = block_on(service.call(job(2, 7))).unwrap();
+    check("the second job gets its response", reply.status == 200);
+    let refused = block_on(service.call(job(3, 9)));
+    check("the refusal gets through unchanged", matches!(refused, Err(LayerError::Own(Unauthorized))));
+    drop(service.call(job(4, 7)));
+    check("the waiting job still holds its context", released.lock().as_slice() == &[2, 3, 4][..]);
+    drop(first);
+
+    check("every call got its own context", started.lock().as_slice() == &[1, 2, 3, 4][..]);
+    check("only completed calls reported outcomes", finished.lock().as_slice() == &[2, 3][..]);
+    check("each context was released once", released.lock().as_slice() == &[2, 3, 4, 1][..]);
+}

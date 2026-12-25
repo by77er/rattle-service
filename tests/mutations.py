@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 SERVICE, TOY, STACK = "service", "examples/toy", "examples/stack"
+CONTEXT = "examples/context"
 
 BRANCHES = """            Gate::Open(self.inner.call(request))
         } else {
@@ -76,6 +77,12 @@ MUTATIONS = [
     ("the clock is asked for another duration", SERVICE, "timeout",
      "self.clock.sleep(self.limit)", "self.clock.sleep(Duration::from_secs(1))"),
     ("a span never ends", SERVICE, "logging", "        span.end(&before);\n", "        let _lost = span;\n"),
+    ("a context uses another job number", CONTEXT, "main",
+     "number: job.number", "number: job.input"),
+    ("a context belongs to another tenant", CONTEXT, "main",
+     "Tenant { id: tenant }", "Tenant { id: 0 }"),
+    ("a context changes the response", CONTEXT, "main",
+     "future::ready(Ok(pair.request.input))", "future::ready(Ok(pair.context.number))"),
     ("a refused request looks fine", TOY, "world", "LayerError::Own(Unauthorized) => 401,",
      "LayerError::Own(Unauthorized) => 200,"),
     ("the stack checks for another token", STACK, "main", "check: Token { secret }", "check: Token { secret: 0 }"),
@@ -87,7 +94,7 @@ MUTATIONS = [
      "Sum { secret: 1, most: 10 }", "Sum { secret: 3, most: 10 }"),
 ]
 
-CRATES = {SERVICE: "rattle_service", TOY: "toy", STACK: "stack"}
+CRATES = {SERVICE: "rattle_service", TOY: "toy", STACK: "stack", CONTEXT: "context"}
 
 
 def refusal(root, work, mutation):
