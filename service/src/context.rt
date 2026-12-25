@@ -1,0 +1,107 @@
+//! A value that belongs to one request. Layers inside the provider see the request and the value together.
+
+use crate::holding::Holding;
+use crate::layer::Layer;
+use crate::service::Service;
+use std::future::Future;
+
+/// Chooses a context for this request. The provider says how the two are related.
+pub trait ProvideContext<Request> {
+    type Context;
+
+    ghost provides: { Self → Request → Self-Context → Type 0 };
+
+    fn context(&self, request: &Request) -> Self::Context
+        ensures { provides self.now request.now result };
+}
+
+/// The original request together with the value chosen for this call.
+#[derive(Drop)]
+pub struct WithContext<Request, C> {
+    pub request: Request,
+    pub context: C,
+}
+
+#[derive(Drop)]
+pub struct ContextLayer<P> {
+    pub provider: P,
+}
+
+impl<S, P> Layer<S> for ContextLayer<P> {
+    type Service = ContextService<S, P>;
+
+    ghost wraps = { λ self inner made. made ≡ record { inner = inner; provider = self.provider } };
+
+    fn layer(self, inner: S) -> ContextService<S, P> {
+        let ContextLayer { provider } = self;
+        ContextService { inner, provider }
+    }
+}
+
+/// Passes the pair to the inner service and returns its future as it is.
+#[derive(Drop)]
+pub struct ContextService<S, P> {
+    pub inner: S,
+    pub provider: P,
+}
+
+impl<Request, S, P> Service<Request> for ContextService<S, P>
+where
+    P: ProvideContext<Request>,
+    S: Service<WithContext<Request, P::Context>>,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+
+    ghost accepts = {
+        λ self request.
+            (context : P-Context) → P-ProvideContext.provides self.provider request context
+            → S-Service.accepts self.inner (record { request = request; context = context })
+    };
+    ghost answers = {
+        λ self request result.
+            (context : P-Context) × P-ProvideContext.provides self.provider request context
+            × S-Service.answers self.inner (record { request = request; context = context }) result
+    };
+
+    fn call(&self, request: Request) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {
+        let context = self.provider.context(&request);
+        self.inner.call(WithContext { request, context })
+    }
+}
+
+/// Adapts an existing handler that takes just the request.
+#[derive(Drop)]
+pub struct WithoutContextLayer;
+
+impl<S> Layer<S> for WithoutContextLayer {
+    type Service = WithoutContext<S>;
+
+    ghost wraps = { λ _ inner made. made.inner ≡ inner };
+
+    fn layer(self, inner: S) -> WithoutContext<S> {
+        WithoutContext { inner }
+    }
+}
+
+/// Keeps the context with the call until its future is dropped, even on cancellation.
+#[derive(Drop)]
+pub struct WithoutContext<S> {
+    pub inner: S,
+}
+
+impl<Request, C: Drop + Send, S: Service<Request>> Service<WithContext<Request, C>> for WithoutContext<S> {
+    type Response = S::Response;
+    type Error = S::Error;
+
+    ghost accepts = { λ self pair. S-Service.accepts self.inner pair.request };
+    ghost answers = { λ self pair result. S-Service.answers self.inner pair.request result };
+
+    fn call(
+        &self,
+        pair: WithContext<Request, C>,
+    ) -> impl Future<Output = Result<S::Response, S::Error>> + Drop + Send {
+        let WithContext { request, context } = pair;
+        Holding::new(self.inner.call(request), context)
+    }
+}

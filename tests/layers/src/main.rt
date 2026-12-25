@@ -2,6 +2,8 @@
 
 #![targets("x86_64-linux")]
 
+mod context;
+
 use rattle_service::{
     AuthorizeLayer, Body, BodyLimitLayer, Busy, ConcurrencyLayer, Layer, LayerError, Limited, Log, LoggingLayer,
     RecoveringLayer, RequestIdLayer, Service, SetHeaderLayer, Slots, Span, Stack, TimedOut, TimeoutLayer, TooLarge,
@@ -429,5 +431,6 @@ fn main() {
     bodies();
     headers();
     logs();
+    context::calls();
     stack();
 }
