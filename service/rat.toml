@@ -1,6 +1,6 @@
 [package]
 name = "rattle_service"
-version = "0.1.0"
+version = "0.2.0"
 description = "Services and the layers around them, such as timeouts, limits and authorization, for any protocol and runtime"
 license = "Apache-2.0"
 repository = "https://github.com/by77er/rattle-service"
